@@ -1,0 +1,196 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Agenda do Dono</title>
+<style>
+:root{--fundo:#0b0d12;--superficie:#171a21;--destaque:#d9a441;--destaque-escuro:#7a5514;--texto:#f5f1e8;--suave:#cfc7b8;--cabecalho:#2a1c0d;--raio:6px;--fonte-titulo:Georgia,serif;--linha:#ffffff1f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#07080b;color:var(--texto);line-height:1.35}
+main{max-width:430px;margin:auto;min-height:100dvh;display:flex;flex-direction:column;background:var(--fundo);position:relative}
+header{padding:calc(18px + env(safe-area-inset-top)) 20px 14px;background:var(--cabecalho);border-bottom:1px solid var(--linha);position:relative;overflow:hidden}
+header:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5}
+main[data-padrao=listra] header:before{left:auto;width:10px;background:repeating-linear-gradient(45deg,var(--destaque) 0 6px,transparent 6px 12px);opacity:.28}
+main[data-padrao=diagonal] header:before{background:repeating-linear-gradient(135deg,transparent 0 18px,#ffffff08 18px 20px)}
+main[data-padrao=grade] header:before{background:linear-gradient(#177e7012 1px,transparent 1px),linear-gradient(90deg,#177e7012 1px,transparent 1px);background-size:22px 22px}
+main[data-padrao=ponto] header:before{background:radial-gradient(#a85f3822 1px,transparent 1.5px);background-size:18px 18px}
+main[data-padrao=arco] header{border-bottom-left-radius:28px;border-bottom-right-radius:28px}
+.marca{display:flex;align-items:center;gap:10px;position:relative}
+.sigla{width:40px;height:40px;border:1px solid var(--destaque);border-radius:var(--raio);display:grid;place-items:center;color:var(--destaque);font-weight:700;font-size:13px;background:var(--superficie)}
+#negocio{font-size:15px;font-weight:650}
+#donoNome{font-size:13px;color:var(--suave)}
+h1{font-family:var(--fonte-titulo);font-weight:600;font-size:27px;line-height:1.12;margin:14px 0 4px;position:relative}
+h2{font-family:var(--fonte-titulo);font-weight:600;font-size:22px;margin:4px 0}
+.sub{color:var(--suave);font-size:15px;margin:3px 0}
+section{flex:1;padding:16px 18px 22px;overflow-y:auto;overscroll-behavior:contain;animation:fade .16s both}
+@keyframes fade{from{opacity:.35}to{opacity:1}}
+.resumo{border-bottom:1px solid var(--linha);padding:6px 2px 16px}
+.resumo small{color:var(--suave);font-size:13px}
+.valor{font-family:var(--fonte-titulo);font-weight:600;font-size:44px;line-height:1.05;font-variant-numeric:tabular-nums}
+.linha-cliente{display:grid;grid-template-columns:58px 1fr auto;gap:12px;padding:15px 2px;border-bottom:1px solid var(--linha);align-items:start}
+.linha-cliente.proximo{border-left:3px solid var(--destaque);padding-left:10px;margin-left:-13px}
+.hora{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+.nome{font-size:17px;font-weight:650}.meta{font-size:14px;color:var(--suave)}
+.preco{font-weight:700;font-variant-numeric:tabular-nums}
+.placa{display:inline-block;font-family:ui-monospace,monospace;letter-spacing:.08em;border:1px solid var(--suave);border-radius:3px;padding:1px 6px;margin-top:4px}
+.selo{display:inline-block;font-size:13px;border:1px solid var(--linha);border-radius:999px;padding:2px 9px;color:var(--suave);margin-top:5px}
+.selo.ok{color:#1c7a45;border-color:#1c7a4566}.selo.mal{color:#b23a2e;border-color:#b23a2e55}
+.acoes{display:flex;gap:9px;margin-top:11px}.acoes>*{flex:1}
+button{font:inherit;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.55}
+.btn{width:100%;min-height:60px;font-size:18px;border-radius:var(--raio);border:1px solid var(--destaque-escuro);background:var(--destaque);color:#17120a;font-weight:750;box-shadow:0 5px 0 var(--destaque-escuro);transition:transform .08s,box-shadow .08s}
+.btn:active,.btn2:active{transform:translateY(3px);box-shadow:0 2px 0 var(--destaque-escuro)}
+.btn2{min-height:52px;font-size:16px;border-radius:var(--raio);border:1px solid var(--linha);color:var(--texto);background:var(--superficie);box-shadow:0 4px 0 #00000055;padding:0 10px}
+.btn2.sel{background:var(--destaque);color:#17120a;font-weight:750;border-color:var(--destaque-escuro);box-shadow:0 4px 0 var(--destaque-escuro)}
+input{font:inherit;width:100%;min-height:58px;padding:14px;border-radius:var(--raio);border:1.5px solid var(--linha);background:var(--superficie);color:var(--texto);margin:8px 0 12px;font-size:18px}
+label{font-size:14px;font-weight:650}
+nav{display:flex;background:var(--superficie);border-top:1px solid var(--linha);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;border-top:3px solid transparent;color:var(--suave);font-size:14px;padding:9px 2px 11px;display:grid;place-items:center;gap:2px}
+nav button.on{color:var(--destaque);font-weight:750;border-top-color:var(--destaque)}
+nav svg{width:21px;height:21px}
+.barra{height:8px;background:var(--linha);border-radius:8px;margin:10px 0}.barra i{display:block;height:8px;background:var(--destaque);border-radius:8px;transition:width .4s}
+.erro{color:#c33d31;min-height:20px}.verde{color:#1c7a45}
+.dia{padding:13px 2px;border-bottom:1px solid var(--linha)}.dia.hoje{border-left:3px solid var(--destaque);padding-left:10px;margin-left:-13px}
+.dia.passado{opacity:.48}.dia-cab{display:flex;justify-content:space-between;gap:10px}
+.filtros{display:flex;gap:8px;margin:12px 0}.filtros button{flex:1}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(82px + env(safe-area-inset-bottom));width:min(394px,calc(100% - 28px));background:#171a21;color:#fff;border-radius:12px;padding:13px 15px;display:none;justify-content:space-between;gap:12px;box-shadow:0 12px 30px #0008;z-index:5}
+#toast button{background:none;border:0;color:#f0c56a;font-weight:750}
+.tipo{width:100%;min-height:68px;margin-top:11px;text-align:left;display:flex;align-items:center;gap:14px;padding:13px 16px;border-radius:var(--raio);border:1px solid var(--linha);background:var(--superficie);color:var(--texto);box-shadow:0 5px 0 #0006;animation:entra .45s both}
+.tipo b{font-size:18px}.tipo span{color:var(--suave);font-size:14px}
+@keyframes entra{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+main[data-tipo=barbearia] nav{background:#8a5a16}
+main[data-tipo=oficina] nav{background:#475569}
+main[data-tipo=salao] nav{background:#9d4a6b}
+main[data-tipo=estetica] nav{background:#b4653a}
+main[data-tipo=clinica] nav{background:#dff2ec}
+main[data-tipo=barbearia] nav button,main[data-tipo=oficina] nav button,main[data-tipo=salao] nav button,main[data-tipo=estetica] nav button{color:#f5ead2}
+main[data-tipo=clinica] nav button{color:#33544e}
+</style></head><body><main id="app" data-padrao="listra">
+<header><div class="marca"><div class="sigla" id="sigla">AG</div><div><div id="negocio">Agenda do Dono</div><div id="donoNome"></div></div></div>
+<h1 id="titulo">Olá!</h1><p class="sub" id="resumoTopo"></p></header>
+<section id="conteudo"></section><nav id="abas" style="display:none"></nav><div id="toast"></div>
+</main><script>
+const $=id=>document.getElementById(id), params=new URLSearchParams(location.search);
+const DEMO=params.has('demo')||window.APP_DEMO===true;
+let tipoDemo=params.get('demo'); if(tipoDemo==='1'||tipoDemo==='')tipoDemo=null;
+let TOKEN=sessionStorage.getItem('dono_token')||'', aba='Principal', filtroAcoes='Marcados', HOJE=null,SEMANA=null,primeira=true;
+let LING={chegou:'Cliente chegou',nao_veio:'Não veio',atendido:'Atendido',dia:'clientes do dia'},CAMPOS=[];
+const real=c=>'R$ '+(c/100).toFixed(2).replace('.',',');
+const hojeISO=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
+const horaDe=a=>new Date(a.inicio).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Fortaleza'});
+const dataDe=a=>new Date(a.inicio).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',timeZone:'America/Fortaleza'});
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ativos=l=>l.filter(a=>['pendente','confirmado','atendido'].includes(a.status));
+const STATUS={pendente:['Aguardando',''],confirmado:['Confirmado',''],atendido:['Atendido','ok'],faltou:['Faltou','mal'],cancelado:['Cancelado','mal']};
+function aplicarTema(t){if(!t)return;const c=t.cores||{},r=document.documentElement.style;
+ const mapa={fundo:'--fundo',superficie:'--superficie',destaque:'--destaque',destaque_escuro:'--destaque-escuro',texto:'--texto',suave:'--suave',cabecalho:'--cabecalho'};
+ for(const k in mapa)if(c[k])r.setProperty(mapa[k],c[k]);
+ if(t.forma){r.setProperty('--raio',t.forma.raio);r.setProperty('--fonte-titulo',t.forma.fonte)}
+ r.setProperty('--linha',(['salao','estetica','clinica'].includes(t.tipo)?'#2b1a221f':'#ffffff1f'));
+ $('app').dataset.padrao=t.padrao||'ponto'; if(t.tipo)$('app').dataset.tipo=t.tipo; $('sigla').textContent=t.sigla||'AG';
+ if(t.linguagem)LING={...LING,...t.linguagem}; CAMPOS=t.campos||[];}
+async function api(path,opts={}){if(DEMO)return demoApi(path,opts);
+ const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json','x-dono-token':TOKEN}});
+ const j=await r.json().catch(()=>({})); if(!r.ok)throw new Error(j.erro||'Erro '+r.status); return j;}
+function telaTipo(){const tipos=[['barbearia','Barbearia','Corte, barba e horário do cliente'],['salao','Salão de beleza','Cabelo, unhas e química anterior'],['estetica','Estética','Procedimento, região e cuidado'],['clinica','Clínica','Paciente, sala e convênio'],['oficina','Oficina','Carro, placa e ordem de serviço']];
+ $('titulo').textContent='Olá! Qual é o seu tipo de serviço?';$('resumoTopo').textContent='Escolhe um para montar a agenda do teu jeito.';
+ $('conteudo').innerHTML=tipos.map((t,i)=>`<button class="tipo" style="animation-delay:${i*70}ms" onclick="escolherTipo('${t[0]}')"><b>${t[1]}</b><span>${t[2]}</span></button>`).join('');}
+function escolherTipo(t){tipoDemo=t;demoAgs=null;aplicarTema(TEMAS_DEMO[t]);telaLogin()}
+function telaLogin(){const t=TEMAS_DEMO[tipoDemo]; if(t)aplicarTema(t);
+ $('negocio').textContent=DEMO?(NOMES_DEMO[tipoDemo]||'Agenda do Dono'):'Agenda do Dono';
+ $('donoNome').textContent=DEMO?'com Dono Exemplo':'';
+ $('titulo').textContent='Entrar';$('resumoTopo').textContent=DEMO?'Demonstração: qualquer senha entra.':'Senha do dono, só neste aparelho.';
+ $('conteudo').innerHTML=`<label for="senha">Senha do dono</label><input id="senha" type="password" enterkeyhint="go" autocomplete="current-password" placeholder="Sua senha">
+ <button class="btn" id="btnEntrar" onclick="entrar()">Entrar</button><p class="erro" id="erro" role="alert"></p>`;
+ $('senha').addEventListener('keydown',e=>{if(e.key==='Enter')entrar()});}
+async function entrar(){TOKEN=$('senha').value;const b=$('btnEntrar');b.disabled=true;b.textContent='Entrando...';
+ try{await carregar();sessionStorage.setItem('dono_token',TOKEN);$('abas').style.display='flex';render()}
+ catch(e){$('erro').textContent=e.message;b.disabled=false;b.textContent='Entrar'}}
+async function carregar(){HOJE=await api('/api/dono/hoje?data='+hojeISO());SEMANA=await api('/api/dono/semana?data='+hojeISO());
+ aplicarTema(HOJE.tema);$('negocio').textContent=HOJE.negocio||'Agenda do Dono';
+ $('donoNome').textContent=HOJE.dono_nome?'com '+HOJE.dono_nome:'';}
+async function mudar(id,patch,btn,desfazer){const scroll=$('conteudo').scrollTop;if(btn){btn.disabled=true;btn.dataset.txt=btn.textContent;btn.textContent='Salvando...'}
+ try{await api('/api/dono/agendamentos/'+id,{method:'PATCH',body:JSON.stringify(patch)});await carregar();render();$('conteudo').scrollTop=scroll;
+  if(desfazer)mostrarToast(desfazer.texto,async()=>{await api('/api/dono/agendamentos/'+id,{method:'PATCH',body:JSON.stringify(desfazer.patch)});await carregar();render()});}
+ catch(e){if(btn){btn.disabled=false;btn.textContent=btn.dataset.txt}mostrarToast('Não salvou: '+e.message)}}
+let toastTimer;function mostrarToast(texto,acao){const t=$('toast');t.innerHTML=`<span>${esc(texto)}</span>${acao?'<button id="desfazer">Desfazer</button>':''}`;
+ t.style.display='flex';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',5200);
+ if(acao)$('desfazer').onclick=async()=>{t.style.display='none';await acao()};}
+function extras(a){return CAMPOS.map(c=>{const v=a[c.chave]||a.detalhes?.[c.chave];if(!v)return'';
+ return c.chave==='placa'?`<br><span class="placa">${esc(v)}</span>`:`<br><span class="meta">${esc(c.rotulo)}: ${esc(v)}</span>`}).join('')}
+function linhaCliente(a,acoes,op={}){const st=STATUS[a.status]||[a.status,''];
+ return `<article class="linha-cliente ${op.proximo?'proximo':''}"><div class="hora">${horaDe(a)}</div>
+ <div><div class="nome">${esc(op.titulo||a.cliente)}</div><div class="meta">${op.data?dataDe(a)+' · ':''}${esc(a.servico)} · ${esc(a.profissional||a.barbeiro)}</div>${extras(a)}
+ <span class="selo ${st[1]}">${op.proximo?'Próximo · ':''}${st[0]}</span>${a.marcado_acoes?' <span class="selo">em Ações</span>':''}${acoes||''}</div>
+ <div class="preco">${real(a.preco_centavos)}</div></article>`}
+const ICONES={Principal:'<path d="M4 11 12 4l8 7v9H4z"/>',Agenda:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',Ações:'<path d="M5 12h14M12 5v14"/>',Caixa:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="3"/>'};
+function render(){const dia=ativos(HOJE.agendamentos),previsto=dia.reduce((s,a)=>s+a.preco_centavos,0);
+ const pendentes=dia.filter(a=>a.status!=='atendido'),proximo=pendentes[0];
+ $('abas').innerHTML=['Principal','Agenda','Ações','Caixa'].map(x=>`<button class="${aba===x?'on':''}" aria-current="${aba===x}" onclick="aba='${x}';render()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">${ICONES[x]}</svg>${x}</button>`).join('');
+ let h='';
+ if(aba==='Principal'){const hora=+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',hour12:false,timeZone:'America/Fortaleza'});
+  $('titulo').textContent=(hora<12?'Bom dia':hora<18?'Boa tarde':'Boa noite')+', '+((HOJE.dono_nome||'chefe').split(' ')[0]);
+  $('resumoTopo').textContent=proximo?`Próximo: ${horaDe(proximo)} · ${proximo.cliente}`:'Ninguém esperando hoje';
+  const recebido=dia.filter(a=>a.forma_pagamento).reduce((s,a)=>s+a.preco_centavos,0);
+  h=`<div class="resumo"><small>GANHO PREVISTO DE HOJE</small><div class="valor">${real(previsto)}</div>
+   <p class="sub">${dia.length} ${LING.dia} · recebido ${real(recebido)}</p></div>`
+   +(dia.map(a=>linhaCliente(a,a.status==='atendido'?'':`<div class="acoes">
+     <button class="btn2" onclick="mudar('${a.id}',{status:'atendido'},this)">${LING.atendido}</button>
+     <button class="btn2" onclick="mudar('${a.id}',{status:'faltou',marcado_acoes:true},this,{texto:'Marcado como faltou',patch:{status:'confirmado',marcado_acoes:false}})">${LING.nao_veio}</button></div>`,
+     {proximo:a===proximo})).join('')||'<p class="sub">Nenhum cliente hoje.</p>');}
+ if(aba==='Agenda'){$('titulo').textContent='Agenda da semana';$('resumoTopo').textContent='Horário, serviço e cliente de cada dia';
+  const nomes=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'],hoje=hojeISO();
+  h=SEMANA.dias.map((d,i)=>{const total=ativos(d.agendamentos).reduce((s,a)=>s+a.preco_centavos,0);
+   return `<div class="dia ${d.data===hoje?'hoje':d.data<hoje?'passado':''}"><div class="dia-cab"><b>${nomes[i]}${d.data===hoje?' · Hoje':''}</b><span class="meta">${d.data.split('-').reverse().slice(0,2).join('/')} · ${d.agendamentos.length} · ${real(total)}</span></div>
+   ${d.agendamentos.length?d.agendamentos.map(a=>`<p class="sub"><b>${horaDe(a)}</b> · ${esc(a.servico)} · ${esc(a.cliente)}</p>`).join(''):'<p class="meta">Sem clientes.</p>'}</div>`}).join('');}
+ if(aba==='Ações'){$('titulo').textContent='Ações';$('resumoTopo').textContent='Quem não foi como esperado fica marcado aqui';
+  let todos=SEMANA.agendamentos;
+  if(filtroAcoes==='Marcados')todos=todos.filter(a=>a.marcado_acoes||a.status==='faltou');
+  if(filtroAcoes==='Hoje')todos=todos.filter(a=>new Date(a.inicio).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'})===hojeISO());
+  h=`<div class="filtros">${['Marcados','Hoje','Semana'].map(f=>`<button class="btn2 ${filtroAcoes===f?'sel':''}" onclick="filtroAcoes='${f}';render()">${f}</button>`).join('')}</div>`
+   +(todos.map(a=>linhaCliente(a,`<div class="acoes"><button class="btn2 ${a.marcado_acoes?'sel':''}" onclick="mudar('${a.id}',{marcado_acoes:${!a.marcado_acoes}},this)">${a.marcado_acoes?'Marcado':'Deixar marcado'}</button>
+     <button class="btn2" onclick="mudar('${a.id}',{status:'faltou',marcado_acoes:true},this,{texto:'Marcado como faltou',patch:{status:'confirmado',marcado_acoes:false}})">${LING.nao_veio}</button></div>`,{data:true})).join('')
+     ||'<p class="sub">Ninguém marcado. Bom sinal.</p>');}
+ if(aba==='Caixa'){$('titulo').textContent='Caixa';$('resumoTopo').textContent='Toque para registrar como cada um pagou';
+  const recebido=dia.filter(a=>a.forma_pagamento).reduce((s,a)=>s+a.preco_centavos,0),falta=previsto-recebido,pct=previsto?Math.round(recebido/previsto*100):0;
+  const ordenado=[...dia].sort((a,b)=>(a.forma_pagamento?1:0)-(b.forma_pagamento?1:0));
+  h=`<div class="resumo"><small>FALTA RECEBER</small><div class="valor">${real(falta)}</div>
+   <p class="sub">Recebido <b class="verde">${real(recebido)}</b> de ${real(previsto)} · ${pct}%</p><div class="barra"><i style="width:${pct}%"></i></div></div>`
+   +ordenado.map(a=>linhaCliente(a,a.forma_pagamento?`<br><span class="selo ok">Pago · ${a.forma_pagamento}</span>`:
+     `<div class="acoes">${[['pix','Pix'],['cartao','Cartão'],['dinheiro','Dinheiro']].map(([v,n])=>
+     `<button class="btn2" onclick="mudar('${a.id}',{forma_pagamento:'${v}',status:'atendido'},this,{texto:'Pagamento registrado',patch:{forma_pagamento:null,status:'confirmado'}})">${n}</button>`).join('')}</div>`)).join('');}
+ $('conteudo').innerHTML=h; if(primeira){$('conteudo').scrollTop=0;primeira=false}}
+// Demonstração clicável: mesmo desenho do app real, dados próprios de cada ramo.
+const NOMES_DEMO={barbearia:'Barbearia do Zé',salao:'Studio Carla',estetica:'Espaço Júlia',clinica:'Clínica Vida',oficina:'Oficina do Carlos',outro:'Agenda Exemplo'};
+const TEMAS_DEMO={
+ barbearia:{tipo:'barbearia',sigla:'BB',padrao:'listra',forma:{raio:'6px',fonte:'Georgia,serif'},cores:{fundo:'#0b0d12',superficie:'#171a21',destaque:'#d9a441',destaque_escuro:'#7a5514',texto:'#f5f1e8',suave:'#cfc7b8',cabecalho:'#2a1c0d'},campos:[{chave:'estilo',rotulo:'Estilo'}],linguagem:{atendido:'Corte feito',nao_veio:'Não veio',dia:'clientes do dia'}},
+ salao:{tipo:'salao',sigla:'SL',padrao:'arco',forma:{raio:'18px',fonte:'Georgia,serif'},cores:{fundo:'#faf6f1',superficie:'#ffffff',destaque:'#8a4b63',destaque_escuro:'#5f3043',texto:'#2b1a22',suave:'#6f5a63',cabecalho:'#f3e7ec'},campos:[{chave:'quimica_anterior',rotulo:'Química anterior'}],linguagem:{atendido:'Atendimento feito',nao_veio:'Não veio',dia:'clientes do dia'}},
+ estetica:{tipo:'estetica',sigla:'ES',padrao:'ponto',forma:{raio:'20px',fonte:'system-ui,sans-serif'},cores:{fundo:'#f7f1e7',superficie:'#fffdf8',destaque:'#a85f38',destaque_escuro:'#75401f',texto:'#2e2118',suave:'#756557',cabecalho:'#efe3d2'},campos:[{chave:'regiao',rotulo:'Região'}],linguagem:{atendido:'Procedimento feito',nao_veio:'Não veio',dia:'clientes do dia'}},
+ clinica:{tipo:'clinica',sigla:'CL',padrao:'grade',forma:{raio:'8px',fonte:'system-ui,sans-serif'},cores:{fundo:'#f4f8f7',superficie:'#ffffff',destaque:'#177e70',destaque_escuro:'#0d574d',texto:'#17312e',suave:'#5d7470',cabecalho:'#e2efec'},campos:[{chave:'convenio',rotulo:'Convênio'},{chave:'sala',rotulo:'Sala'}],linguagem:{atendido:'Consulta feita',nao_veio:'Paciente faltou',dia:'pacientes do dia'}},
+ oficina:{tipo:'oficina',sigla:'OF',padrao:'diagonal',forma:{raio:'4px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0c0e11',superficie:'#181c21',destaque:'#e8a33d',destaque_escuro:'#7a5514',texto:'#f2f0ea',suave:'#c9c4b8',cabecalho:'#1d2126'},campos:[{chave:'veiculo',rotulo:'Carro'},{chave:'placa',rotulo:'Placa'}],linguagem:{atendido:'Serviço pronto',nao_veio:'Não trouxe o carro',dia:'carros do dia'}},
+ outro:{tipo:'outro',sigla:'AG',padrao:'ponto',forma:{raio:'12px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0d0f12',superficie:'#191d23',destaque:'#9db8d2',destaque_escuro:'#44586e',texto:'#f0f3f6',suave:'#c3ccd6',cabecalho:'#1a212b'},campos:[{chave:'observacao',rotulo:'Observação'}],linguagem:{atendido:'Atendimento feito',nao_veio:'Não veio',dia:'clientes do dia'}}};
+const DADOS_DEMO={
+ barbearia:[['Corte degradê','João','Zé',4000,{estilo:'degradê médio'}],['Barba','Pedro','Rafa',2500,{}],['Corte + barba','Lucas','Zé',5500,{estilo:'social'}]],
+ salao:[['Escova','Maria','Carla',5000,{quimica_anterior:'progressiva há 4 meses'}],['Manicure','Ana','Bia',3500,{}],['Coloração','Fernanda','Carla',18000,{quimica_anterior:'tintura escura'}]],
+ estetica:[['Limpeza de pele','Beltrana','Júlia',12000,{regiao:'rosto'}],['Drenagem linfática','Camila','Júlia',12000,{regiao:'pernas'}],['Design de sobrancelha','Paula','Rita',4000,{}]],
+ clinica:[['Consulta','Cicrano','Dra. Ana',20000,{convenio:'particular',sala:'2'}],['Retorno','Maria','Dr. Paulo',10000,{convenio:'plano',sala:'1'}],['Exame','José','Equipe',18000,{convenio:'plano',sala:'coleta'}]],
+ oficina:[['Troca de óleo','Fulano','Carlos',18000,{veiculo:'Gol 2019',placa:'ABC1D23'}],['Freios','Roberto','Marcos',28000,{veiculo:'Onix 2021',placa:'XYZ9K87'}],['Diagnóstico','Sandra','Carlos',12000,{veiculo:'HB20 2020',placa:'MNO4P56'}]],
+ outro:[['Atendimento','Cliente Um','Profissional',10000,{}],['Sessão','Cliente Dois','Profissional',12000,{}],['Retorno','Cliente Três','Profissional',6000,{}]]};
+let demoAgs=null;
+function demoDados(){const base=hojeISO(),seg=new Date();seg.setDate(seg.getDate()-((seg.getDay()+6)%7));
+ const dia=i=>new Date(seg.getTime()+i*864e5).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
+ const lista=DADOS_DEMO[tipoDemo]||DADOS_DEMO.outro,horas=['09:00','10:30','14:00'];
+ demoAgs=lista.map((x,i)=>({id:'d'+i,inicio:new Date(`${base}T${horas[i]}:00-03:00`).toISOString(),status:'confirmado',
+  servico:x[0],cliente:x[1],profissional:x[2],preco_centavos:x[3],forma_pagamento:null,marcado_acoes:false,...x[4]}));
+ demoAgs.push({...demoAgs[0],id:'d9',inicio:new Date(`${dia(2)}T11:00:00-03:00`).toISOString()});return demoAgs}
+async function demoApi(path,opts={}){if(!demoAgs)demoDados();
+ if(path.includes('/semana')){const seg=new Date();seg.setDate(seg.getDate()-((seg.getDay()+6)%7));
+  const dias=Array.from({length:7},(_,i)=>{const d=new Date(seg.getTime()+i*864e5).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
+   return {data:d,agendamentos:demoAgs.filter(a=>new Date(a.inicio).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'})===d)}});
+  return {negocio:NOMES_DEMO[tipoDemo],agendamentos:demoAgs,dias}}
+ if(path.includes('/hoje'))return {negocio:NOMES_DEMO[tipoDemo],dono_nome:'Dono Exemplo',tema:TEMAS_DEMO[tipoDemo],
+  agendamentos:demoAgs.filter(a=>new Date(a.inicio).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'})===hojeISO())};
+ const id=path.split('/').pop();Object.assign(demoAgs.find(a=>a.id===id),JSON.parse(opts.body||'{}'));return {ok:true}}
+if(DEMO&&!tipoDemo)telaTipo();else if(DEMO)telaLogin();
+else if(TOKEN){telaLogin();$('senha').value=TOKEN;entrar()}else telaLogin();
+</script></body></html>
