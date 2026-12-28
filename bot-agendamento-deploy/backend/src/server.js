@@ -1,0 +1,329 @@
+// Agendamento barbearia: link web público + app do dono + webhook WhatsApp oficial.
+// Sem dependências: Node 18+. A secret/service_role do Supabase vive SÓ aqui (servidor).
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const env = process.env;
+const PORT = env.PORT || 3000;
+const SUPABASE_URL = (env.SUPABASE_URL || '').replace(/\/$/, '');
+const SERVICE_KEY = env.SUPABASE_SERVICE_ROLE_KEY; // secret: só servidor, nunca navegador
+const DONO_TOKEN = env.DONO_ACCESS_TOKEN || '';    // senha do app do dono, só servidor
+const WA_TOKEN = env.WHATSAPP_TOKEN;
+const WA_PHONE_ID = env.WHATSAPP_PHONE_NUMBER_ID;
+const VERIFY_TOKEN = env.WHATSAPP_VERIFY_TOKEN;
+const APP_SECRET = env.WHATSAPP_APP_SECRET || '';
+const BARBEARIA_SLUG = env.BARBEARIA_SLUG || 'exemplo';
+const HORARIOS = ['09:00','09:40','10:20','11:00','14:00','14:40','15:20','16:00','16:40','17:20'];
+const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+
+async function db(pathname, opts = {}) {
+  if (!SUPABASE_URL || !SERVICE_KEY) throw Object.assign(new Error('Supabase não configurado no servidor'), { status: 503 });
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${pathname}`, {
+    ...opts,
+    headers: { apikey: SERVICE_KEY, Authorization: `Bearer ${SERVICE_KEY}`,
+      'Content-Type': 'application/json', Prefer: 'return=representation', ...(opts.headers || {}) }
+  });
+  const t = await r.text();
+  if (!r.ok) throw Object.assign(new Error(`Supabase ${r.status}`), { status: r.status, body: t });
+  return t ? JSON.parse(t) : null;
+}
+const q = (s) => encodeURIComponent(s);
+const ehConflito = (e) => /23P01|excl|overlap/i.test(e?.body || '');
+
+async function barbearia() {
+  const [b] = await db(`barbearias?slug=eq.${q(BARBEARIA_SLUG)}&ativa=eq.true&select=id,nome,slug,timezone`);
+  if (!b) throw Object.assign(new Error('Barbearia não encontrada'), { status: 404 });
+  return b;
+}
+const servicosAtivos = (bid) => db(`servicos?barbearia_id=eq.${bid}&ativo=eq.true&select=id,nome,preco_centavos,duracao_min&order=preco_centavos`);
+const barbeirosAtivos = (bid) => db(`barbeiros?barbearia_id=eq.${bid}&ativo=eq.true&select=id,nome&order=criado_em`);
+
+// Fortaleza = UTC-3 fixo (sem horário de verão). Slot local -> instante ISO.
+export function slotISO(data, hora) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '') || !HORARIOS.includes(hora)) return null;
+  const d = new Date(`${data}T${hora}:00-03:00`);
+  return Number.isNaN(d) ? null : d;
+}
+export function normalizaTelefone(bruto) {
+  let d = String(bruto || '').replace(/\D/g, '');
+  if (d.length === 10 || d.length === 11) d = '55' + d;
+  return /^55\d{10,11}$/.test(d) ? d : null;
+}
+
+async function ocupadosDoDia(bid, data) {
+  const ini = new Date(`${data}T00:00:00-03:00`), fim = new Date(ini.getTime() + 86400000);
+  return db(`agendamentos?barbearia_id=eq.${bid}&status=in.(pendente,confirmado)&inicio=gte.${q(ini.toISOString())}&inicio=lt.${q(fim.toISOString())}&select=barbeiro_id,inicio,fim`);
+}
+function livreEm(ocupados, barbeiroId, inicio, fim) {
+  return !ocupados.some(a => a.barbeiro_id === barbeiroId && new Date(a.inicio) < fim && inicio < new Date(a.fim));
+}
+
+async function horariosLivres(b, servico, barbeiroId, data) {
+  const [barbeiros, ocupados] = await Promise.all([barbeirosAtivos(b.id), ocupadosDoDia(b.id, data)]);
+  const candidatos = barbeiroId && barbeiroId !== 'primeiro' ? barbeiros.filter(x => x.id === barbeiroId) : barbeiros;
+  if (!candidatos.length) throw Object.assign(new Error('Barbeiro inválido'), { status: 400 });
+  const agora = new Date();
+  return HORARIOS.map(hora => {
+    const inicio = slotISO(data, hora), fim = new Date(inicio.getTime() + servico.duracao_min * 60000);
+    return { hora, livre: inicio > agora && candidatos.some(bb => livreEm(ocupados, bb.id, inicio, fim)) };
+  });
+}
+
+async function agendarWeb(body) {
+  const nome = String(body?.nome || '').trim().replace(/\s+/g, ' ');
+  const telefone = normalizaTelefone(body?.telefone);
+  if (nome.length < 2 || nome.length > 80 || /[<>]/.test(nome)) throw Object.assign(new Error('Nome inválido'), { status: 400 });
+  if (!telefone) throw Object.assign(new Error('Telefone inválido: usa DDD + número'), { status: 400 });
+  const inicio = slotISO(body?.data, body?.hora);
+  if (!inicio || inicio <= new Date()) throw Object.assign(new Error('Horário inválido ou já passou'), { status: 400 });
+  if (inicio.getTime() - Date.now() > 30 * 86400000) throw Object.assign(new Error('Só agenda até 30 dias pra frente'), { status: 400 });
+
+  const b = await barbearia();
+  const [servicos, barbeiros] = await Promise.all([servicosAtivos(b.id), barbeirosAtivos(b.id)]);
+  const servico = servicos.find(s => s.id === body?.servico_id);
+  if (!servico) throw Object.assign(new Error('Serviço inválido'), { status: 400 });
+  const fim = new Date(inicio.getTime() + servico.duracao_min * 60000);
+  let candidatos = barbeiros;
+  if (body?.barbeiro_id && body.barbeiro_id !== 'primeiro') {
+    candidatos = barbeiros.filter(x => x.id === body.barbeiro_id);
+    if (!candidatos.length) throw Object.assign(new Error('Barbeiro inválido'), { status: 400 });
+  }
+
+  let [cliente] = await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${telefone}&select=id`);
+  if (!cliente) [cliente] = await db('clientes', { method: 'POST', body: JSON.stringify({ barbearia_id: b.id, nome, whatsapp: telefone }) });
+  else await db(`clientes?id=eq.${cliente.id}`, { method: 'PATCH', body: JSON.stringify({ nome }) });
+
+  // Tenta cada candidato; a constraint do banco barra corrida entre dois clientes.
+  for (const bb of candidatos) {
+    try {
+      const [ag] = await db('agendamentos', { method: 'POST', body: JSON.stringify({
+        barbearia_id: b.id, barbeiro_id: bb.id, servico_id: servico.id, cliente_id: cliente.id,
+        inicio: inicio.toISOString(), fim: fim.toISOString(), status: 'confirmado', preco_centavos: servico.preco_centavos }) });
+      return { id: ag.id, barbearia: b.nome, servico: servico.nome, barbeiro: bb.nome,
+        data: body.data, hora: body.hora, preco_centavos: servico.preco_centavos, nome };
+    } catch (e) { if (!ehConflito(e)) throw e; }
+  }
+  throw Object.assign(new Error('Esse horário acabou de lotar. Escolhe outro.'), { status: 409 });
+}
+
+async function donoHoje(data) {
+  const b = await barbearia();
+  const ini = new Date(`${data}T00:00:00-03:00`), fim = new Date(ini.getTime() + 86400000);
+  const [ags, clientes, barbeiros, servicos] = await Promise.all([
+    db(`agendamentos?barbearia_id=eq.${b.id}&inicio=gte.${q(ini.toISOString())}&inicio=lt.${q(fim.toISOString())}&select=*&order=inicio`),
+    db(`clientes?barbearia_id=eq.${b.id}&select=id,nome,whatsapp`),
+    barbeirosAtivos(b.id), servicosAtivos(b.id)]);
+  const nome = (lista, id) => lista.find(x => x.id === id);
+  return { barbearia: b.nome, data, agendamentos: ags.map(a => ({
+    id: a.id, inicio: a.inicio, fim: a.fim, status: a.status, preco_centavos: a.preco_centavos,
+    cliente: nome(clientes, a.cliente_id)?.nome || 'Cliente', telefone: nome(clientes, a.cliente_id)?.whatsapp || '',
+    barbeiro: nome(barbeiros, a.barbeiro_id)?.nome || '', servico: nome(servicos, a.servico_id)?.nome || '' })) };
+}
+
+// ---------- WhatsApp (fluxo anterior, intacto) ----------
+async function sendWhats(to, text) {
+  if (!WA_TOKEN || !WA_PHONE_ID) { console.log('[sem token WhatsApp] enviaria para', to, ':', text); return; }
+  const r = await fetch(`https://graph.facebook.com/v21.0/${WA_PHONE_ID}/messages`, {
+    method: 'POST', headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } })
+  });
+  if (!r.ok) console.error('WhatsApp envio falhou', r.status, await r.text());
+}
+export function parseHorario(texto, agora = new Date()) {
+  const m = texto.toLowerCase().match(/(\d{1,2}):(\d{2})/); if (!m) return null;
+  const d = new Date(agora);
+  const iso = texto.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) d.setFullYear(+iso[1], +iso[2] - 1, +iso[3]);
+  else if (/amanh/.test(texto)) d.setDate(d.getDate() + 1);
+  d.setHours(+m[1], +m[2], 0, 0);
+  return d;
+}
+export function sobrepoe(aIni, aFim, bIni, bFim) { return aIni < bFim && bIni < aFim; }
+async function livre(barbeiroId, inicio, fim) {
+  const rows = await db(`agendamentos?barbeiro_id=eq.${barbeiroId}&status=in.(pendente,confirmado)&inicio=lt.${q(fim.toISOString())}&fim=gt.${q(inicio.toISOString())}&select=id`);
+  return rows.length === 0;
+}
+async function handleMessage(from, textoBruto) {
+  const texto = (textoBruto || '').trim();
+  const b = await barbearia();
+  let [cliente] = await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${q(from)}&select=*`);
+  if (!cliente) [cliente] = await db('clientes', { method: 'POST', body: JSON.stringify({ barbearia_id: b.id, whatsapp: from }) });
+  let [conv] = await db(`conversas?barbearia_id=eq.${b.id}&whatsapp=eq.${q(from)}&select=*`);
+  if (!conv) [conv] = await db('conversas', { method: 'POST', body: JSON.stringify({ barbearia_id: b.id, cliente_id: cliente.id, whatsapp: from }) });
+  const ctx = conv.contexto || {};
+  const save = async (estado, contexto, humano = false) => db(`conversas?id=eq.${conv.id}`, {
+    method: 'PATCH', body: JSON.stringify({ estado, contexto, humano, ultima_mensagem_em: new Date().toISOString() }) });
+  const reply = async (t) => { await sendWhats(from, t); return t; };
+  if (/humano|atendente|dono/i.test(texto)) { await save('humano', ctx, true); return reply(`Chamando o humano. Resumo: ${JSON.stringify(ctx)}. Ele te responde aqui.`); }
+  if (/cancelar/i.test(texto) && conv.estado !== 'inicio') { await save('inicio', {}); return reply('Beleza, parei por aqui. Manda "agendar" quando quiser.'); }
+  if (conv.estado === 'inicio' || /agendar|oi|olá|ola/i.test(texto)) {
+    const servicos = await servicosAtivos(b.id);
+    await save('servico', { servicos: servicos.map(s => s.id) });
+    return reply('Oi! Qual serviço?\n' + servicos.map((s, i) => `${i + 1}. ${s.nome} — R$ ${(s.preco_centavos / 100).toFixed(2).replace('.', ',')}`).join('\n') + '\nOu manda "humano".');
+  }
+  if (conv.estado === 'servico') {
+    const servicos = await servicosAtivos(b.id);
+    const s = servicos[parseInt(texto, 10) - 1] || servicos.find(x => texto.toLowerCase().includes(x.nome.toLowerCase()));
+    if (!s) return reply('Não achei esse serviço. Manda o número da lista.');
+    const barbeiros = await barbeirosAtivos(b.id);
+    if (barbeiros.length === 1) { await save('horario', { servico_id: s.id, barbeiro_id: barbeiros[0].id }); return reply(`Fechado: ${s.nome}. Qual dia e horário? Ex.: amanhã 10:20. Horários: ${HORARIOS.join(', ')}`); }
+    await save('barbeiro', { servico_id: s.id, barbeiros: barbeiros.map(x => x.id) });
+    return reply('Com quem?\n0. Primeiro livre\n' + barbeiros.map((x, i) => `${i + 1}. ${x.nome}`).join('\n'));
+  }
+  if (conv.estado === 'barbeiro') {
+    const barbeiros = await barbeirosAtivos(b.id);
+    const n = parseInt(texto, 10);
+    const escolhido = n === 0 ? null : barbeiros[n - 1];
+    if (n !== 0 && !escolhido) return reply('Manda 0 para primeiro livre ou o número do barbeiro.');
+    await save('horario', { ...ctx, barbeiro_id: escolhido?.id || null, primeiro_livre: n === 0 });
+    return reply(`Qual dia e horário? Ex.: amanhã 10:20. Horários: ${HORARIOS.join(', ')}`);
+  }
+  if (conv.estado === 'horario') {
+    const inicio = parseHorario(texto);
+    if (!inicio || inicio < new Date()) return reply('Não entendi ou já passou. Ex.: amanhã 10:20');
+    const [s] = await db(`servicos?id=eq.${ctx.servico_id}&select=*`);
+    const fim = new Date(inicio.getTime() + s.duracao_min * 60000);
+    let barbeiroId = ctx.barbeiro_id;
+    if (!barbeiroId) {
+      for (const bb of await barbeirosAtivos(b.id)) if (await livre(bb.id, inicio, fim)) { barbeiroId = bb.id; break; }
+      if (!barbeiroId) return reply('Esse horário lotou com todos. Tenta outro.');
+    } else if (!(await livre(barbeiroId, inicio, fim))) return reply('Esse horário já está ocupado. Tenta outro.');
+    await save('nome', { ...ctx, barbeiro_id: barbeiroId, inicio: inicio.toISOString(), fim: fim.toISOString() });
+    return reply('Qual seu nome?');
+  }
+  if (conv.estado === 'nome') {
+    const nome = texto.slice(0, 80);
+    await db(`clientes?id=eq.${cliente.id}`, { method: 'PATCH', body: JSON.stringify({ nome }) });
+    const [s] = await db(`servicos?id=eq.${ctx.servico_id}&select=*`);
+    try {
+      await db('agendamentos', { method: 'POST', body: JSON.stringify({
+        barbearia_id: b.id, barbeiro_id: ctx.barbeiro_id, servico_id: s.id, cliente_id: cliente.id,
+        inicio: ctx.inicio, fim: ctx.fim, status: 'confirmado', preco_centavos: s.preco_centavos }) });
+      await save('inicio', {});
+      return reply(`Confirmado, ${nome}: ${s.nome} em ${new Date(ctx.inicio).toLocaleString('pt-BR', { timeZone: b.timezone })}. Para remarcar/cancelar, manda "humano" por enquanto.`);
+    } catch (e) {
+      await save('horario', { servico_id: ctx.servico_id, barbeiro_id: ctx.barbeiro_id });
+      return reply('Esse horário acabou de ser pego por outra pessoa. Escolhe outro, por favor.');
+    }
+  }
+  await save('inicio', {});
+  return reply('Manda "agendar" para marcar ou "humano" para falar com a barbearia.');
+}
+
+// ---------- HTTP ----------
+const hits = new Map();
+function rateLimit(req, limite) {
+  const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress || '?';
+  const agora = Date.now(), janela = (hits.get(ip) || []).filter(t => agora - t < 60000);
+  janela.push(agora); hits.set(ip, janela);
+  return janela.length <= limite;
+}
+function json(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff' });
+  res.end(JSON.stringify(obj));
+}
+function lerBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '', tamanho = 0;
+    req.on('data', c => { tamanho += c.length; if (tamanho > 16384) reject(Object.assign(new Error('Body grande demais'), { status: 413 })); else raw += c; });
+    req.on('end', () => { try { resolve(raw ? JSON.parse(raw) : {}); } catch { reject(Object.assign(new Error('JSON inválido'), { status: 400 })); } });
+    req.on('error', reject);
+  });
+}
+function donoAutorizado(req) {
+  if (!DONO_TOKEN) return false;
+  const recebido = Buffer.from(String(req.headers['x-dono-token'] || ''));
+  const esperado = Buffer.from(DONO_TOKEN);
+  return recebido.length === esperado.length && crypto.timingSafeEqual(recebido, esperado);
+}
+function servirPagina(res, arquivo) {
+  const alvo = path.join(PUBLIC_DIR, arquivo);
+  if (!alvo.startsWith(PUBLIC_DIR) || !fs.existsSync(alvo)) { res.writeHead(404); return res.end('not found'); }
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  res.end(fs.readFileSync(alvo));
+}
+const dataValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !Number.isNaN(new Date(`${d}T12:00:00-03:00`));
+
+export function criarServidor() {
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    try {
+      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/agendar')) return servirPagina(res, 'agendar.html');
+      if (req.method === 'GET' && url.pathname === '/dono') return servirPagina(res, 'dono.html');
+      if (req.method === 'GET' && url.pathname === '/health') { res.writeHead(200); return res.end('ok'); }
+
+      if (url.pathname.startsWith('/api/')) {
+        if (!rateLimit(req, req.method === 'POST' ? 15 : 90)) return json(res, 429, { erro: 'Calma aí, tenta de novo em 1 minuto.' });
+
+        if (req.method === 'GET' && url.pathname === '/api/config') {
+          const b = await barbearia();
+          const [servicos, barbeiros] = await Promise.all([servicosAtivos(b.id), barbeirosAtivos(b.id)]);
+          return json(res, 200, { barbearia: b.nome, servicos, barbeiros });
+        }
+        if (req.method === 'GET' && url.pathname === '/api/horarios') {
+          const data = url.searchParams.get('data');
+          if (!dataValida(data)) return json(res, 400, { erro: 'Data inválida' });
+          const b = await barbearia();
+          const servico = (await servicosAtivos(b.id)).find(s => s.id === url.searchParams.get('servico_id'));
+          if (!servico) return json(res, 400, { erro: 'Serviço inválido' });
+          return json(res, 200, { data, horarios: await horariosLivres(b, servico, url.searchParams.get('barbeiro_id'), data) });
+        }
+        if (req.method === 'POST' && url.pathname === '/api/agendar') {
+          return json(res, 201, { ok: true, agendamento: await agendarWeb(await lerBody(req)) });
+        }
+        if (url.pathname.startsWith('/api/dono/')) {
+          if (!DONO_TOKEN) return json(res, 503, { erro: 'DONO_ACCESS_TOKEN não configurado no servidor' });
+          if (!donoAutorizado(req)) return json(res, 401, { erro: 'Senha do dono inválida' });
+          if (req.method === 'GET' && url.pathname === '/api/dono/hoje') {
+            const data = url.searchParams.get('data') || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Fortaleza' });
+            if (!dataValida(data)) return json(res, 400, { erro: 'Data inválida' });
+            return json(res, 200, await donoHoje(data));
+          }
+          const m = url.pathname.match(/^\/api\/dono\/agendamentos\/([\w-]+)$/);
+          if (req.method === 'PATCH' && m) {
+            const { status } = await lerBody(req);
+            if (!['confirmado', 'cancelado', 'atendido', 'faltou'].includes(status)) return json(res, 400, { erro: 'Status inválido' });
+            const b = await barbearia();
+            const rows = await db(`agendamentos?id=eq.${q(m[1])}&barbearia_id=eq.${b.id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+            if (!rows?.length) return json(res, 404, { erro: 'Agendamento não encontrado' });
+            return json(res, 200, { ok: true });
+          }
+        }
+        return json(res, 404, { erro: 'Rota não encontrada' });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/webhook') {
+        if (url.searchParams.get('hub.verify_token') === VERIFY_TOKEN) { res.writeHead(200); return res.end(url.searchParams.get('hub.challenge') || ''); }
+        res.writeHead(403); return res.end('verify token inválido');
+      }
+      if (req.method === 'POST' && url.pathname === '/webhook') {
+        let raw = ''; req.on('data', c => raw += c); req.on('end', async () => {
+          if (APP_SECRET) {
+            const sig = 'sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex');
+            if (sig !== req.headers['x-hub-signature-256']) { res.writeHead(403); return res.end('assinatura inválida'); }
+          }
+          res.writeHead(200); res.end('ok');
+          try {
+            const body = JSON.parse(raw);
+            for (const entry of body.entry || []) for (const ch of entry.changes || [])
+              for (const msg of ch.value?.messages || [])
+                if (msg.type === 'text') await handleMessage(msg.from, msg.text.body);
+          } catch (e) { console.error(e); }
+        });
+        return;
+      }
+      res.writeHead(404); res.end('not found');
+    } catch (e) {
+      console.error(e.message);
+      if (!res.headersSent) json(res, e.status && e.status < 500 ? e.status : 500,
+        { erro: e.status && e.status < 500 ? e.message : 'Erro no servidor, tenta de novo.' });
+    }
+  });
+}
+if (process.argv[1]?.endsWith('server.js')) criarServidor().listen(PORT, '0.0.0.0', () => console.log('agendamento ouvindo em', PORT));
+export { handleMessage, agendarWeb };

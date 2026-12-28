@@ -1,0 +1,82 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agendar horário</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,-apple-system,sans-serif;margin:0;background:#121110;color:#f5f0e8}
+main{max-width:520px;margin:auto;padding:20px 16px 48px}h1{font-size:28px;margin:8px 0 2px}.sub{color:#b8b0a4;margin:0 0 20px}
+h2{font-size:15px;text-transform:uppercase;letter-spacing:.08em;color:#e8b4ae;margin:24px 0 10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+button{font:inherit;cursor:pointer}.op{background:#1e1c1a;border:2px solid #38332f;color:#f5f0e8;border-radius:14px;padding:14px 10px;text-align:left}
+.op b{display:block;font-size:16px}.op span{color:#b8b0a4;font-size:14px}.op.sel{border-color:#c63026;background:#2a1715}
+.op:disabled{opacity:.32;cursor:not-allowed}.hora{text-align:center;padding:12px 4px;font-weight:700}
+input{font:inherit;width:100%;padding:14px;border-radius:12px;border:2px solid #38332f;background:#1e1c1a;color:#fff;margin:6px 0}
+input[type=date]{color-scheme:dark}
+.cta{width:100%;background:#c63026;color:#fff;border:0;border-radius:14px;padding:17px;font-size:18px;font-weight:800;margin-top:26px}
+.cta:disabled{opacity:.4}.erro{background:#3a1512;border:1px solid #c63026;border-radius:12px;padding:12px;margin-top:16px;display:none}
+.ok{background:#16281a;border:1px solid #2e7d46;border-radius:16px;padding:22px;text-align:center;margin-top:30px}
+.ok .big{font-size:44px}.muted{color:#b8b0a4}
+</style></head><body><main>
+<h1 id="titulo">Agendar horário</h1><p class="sub">Escolhe serviço, barbeiro e horário. Sem cadastro.</p>
+<div id="fluxo">
+<h2>1 · Serviço</h2><div class="grid" id="servicos"><p class="muted">Carregando…</p></div>
+<h2>2 · Barbeiro</h2><div class="grid" id="barbeiros"></div>
+<h2>3 · Dia</h2><input type="date" id="data">
+<h2>4 · Horário</h2><div class="grid3" id="horarios"><p class="muted">Escolhe o serviço primeiro.</p></div>
+<h2>5 · Seus dados</h2>
+<input id="nome" placeholder="Seu nome" autocomplete="name" maxlength="80">
+<input id="telefone" placeholder="WhatsApp com DDD — ex.: 88 99999-9999" inputmode="tel" autocomplete="tel" maxlength="16">
+<div class="erro" id="erro"></div>
+<button class="cta" id="confirmar" disabled>Confirmar agendamento</button>
+</div>
+<div id="sucesso" style="display:none"></div>
+</main><script>
+const $=id=>document.getElementById(id);
+const sel={servico:null,barbeiro:'primeiro',hora:null};let CFG=null;
+const real=c=>'R$ '+(c/100).toFixed(2).replace('.',',');
+function erro(msg){$('erro').textContent=msg;$('erro').style.display=msg?'block':'none'}
+function valida(){$('confirmar').disabled=!(sel.servico&&sel.hora&&$('nome').value.trim().length>=2&&$('telefone').value.replace(/\D/g,'').length>=10)}
+function botoes(el,itens,aoClicar){el.innerHTML='';itens.forEach(i=>{const b=document.createElement('button');b.className='op'+(i.cls?' '+i.cls:'');b.innerHTML=i.html;b.disabled=!!i.off;b.onclick=()=>aoClicar(i,b);el.appendChild(b)})}
+async function carregarHorarios(){
+  if(!sel.servico)return;$('horarios').innerHTML='<p class="muted">Buscando horários…</p>';sel.hora=null;valida();
+  const u=`/api/horarios?servico_id=${sel.servico}&barbeiro_id=${sel.barbeiro}&data=${$('data').value}`;
+  const r=await fetch(u),j=await r.json();
+  if(!r.ok){erro(j.erro||'Erro ao buscar horários');return}
+  botoes($('horarios'),j.horarios.map(h=>({id:h.hora,html:h.hora,cls:'hora',off:!h.livre})),(i,b)=>{
+    sel.hora=i.id;[...$('horarios').children].forEach(x=>x.classList.remove('sel'));b.classList.add('sel');erro('');valida()});
+}
+async function init(){
+  const hoje=new Date().toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
+  const max=new Date(Date.now()+30*864e5).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
+  Object.assign($('data'),{value:hoje,min:hoje,max});
+  const r=await fetch('/api/config');CFG=await r.json();
+  if(!r.ok){erro(CFG.erro||'Não consegui carregar. Tenta de novo.');return}
+  $('titulo').textContent=CFG.barbearia;document.title='Agendar — '+CFG.barbearia;
+  botoes($('servicos'),CFG.servicos.map(s=>({id:s.id,html:`<b>${s.nome}</b><span>${real(s.preco_centavos)} · ${s.duracao_min} min</span>`})),(i,b)=>{
+    sel.servico=i.id;[...$('servicos').children].forEach(x=>x.classList.remove('sel'));b.classList.add('sel');carregarHorarios()});
+  const ops=CFG.barbeiros.length>1?[{id:'primeiro',html:'<b>Primeiro livre</b><span>quem estiver livre</span>'},...CFG.barbeiros.map(b=>({id:b.id,html:`<b>${b.nome}</b>`}))]
+    :CFG.barbeiros.map(b=>({id:b.id,html:`<b>${b.nome}</b>`}));
+  if(CFG.barbeiros.length===1)sel.barbeiro=CFG.barbeiros[0].id;
+  botoes($('barbeiros'),ops,(i,b)=>{sel.barbeiro=i.id;[...$('barbeiros').children].forEach(x=>x.classList.remove('sel'));b.classList.add('sel');carregarHorarios()});
+  $('barbeiros').firstChild?.classList.add('sel');
+  $('data').onchange=carregarHorarios;$('nome').oninput=valida;$('telefone').oninput=valida;
+}
+$('confirmar').onclick=async()=>{
+  $('confirmar').disabled=true;$('confirmar').textContent='Confirmando…';erro('');
+  try{
+    const r=await fetch('/api/agendar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      servico_id:sel.servico,barbeiro_id:sel.barbeiro,data:$('data').value,hora:sel.hora,
+      nome:$('nome').value.trim(),telefone:$('telefone').value})});
+    const j=await r.json();
+    if(!r.ok)throw new Error(j.erro||'Não consegui agendar');
+    const a=j.agendamento,[y,m,d]=a.data.split('-');
+    $('fluxo').style.display='none';
+    $('sucesso').style.display='block';
+    $('sucesso').innerHTML=`<div class="ok"><div class="big">✅</div><h1>Confirmado, ${a.nome.split(' ')[0]}!</h1>
+      <p><b>${a.servico}</b> com <b>${a.barbeiro}</b><br>${d}/${m}/${y} às ${a.hora} · ${real(a.preco_centavos)}</p>
+      <p class="muted">Chega uns minutinhos antes. Pra remarcar, chama a barbearia.</p></div>`;
+    scrollTo(0,0);
+  }catch(e){erro(e.message);carregarHorarios()}
+  $('confirmar').textContent='Confirmar agendamento';valida();
+};
+init();
+</script></body></html>
