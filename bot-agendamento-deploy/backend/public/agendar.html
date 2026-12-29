@@ -24,6 +24,7 @@ header span{color:#b8b0a4;font-size:14px}
 </style></head><body><main>
 <header><b id="negocio">Agendar horário</b><span id="sub">Marca Aí · agendamento por conversa</span></header>
 <div id="chat"></div>
+<footer style="padding:10px 18px;text-align:center;font-size:13px;color:#b8b0a4"><a href="/privacidade" style="color:#e8b95a">Privacidade</a> · <a href="/termos" style="color:#e8b95a">Termos</a> · atendimento automatizado</footer>
 <div id="barra"><input id="texto" autocomplete="off" enterkeyhint="send"><button id="enviar">Enviar</button></div>
 </main><script>
 const $=id=>document.getElementById(id);
@@ -84,17 +85,27 @@ async function passoTelefone(){etapa='telefone';
 async function passoConfirmar(){etapa='confirmar';
  const prof=(CFG.profissionais||CFG.barbeiros||[]).find(p=>p.id===sel.profissional);
  await botFala(`Confere comigo:\n${sel.servico.nome} · ${real(sel.servico.preco_centavos)}\n${prof?'Com '+prof.nome:'Primeiro profissional livre'}\nDia ${sel.data.slice(8,10)}/${sel.data.slice(5,7)} às ${sel.hora}\nNome: ${sel.nome}\n\nPosso confirmar?`);
- opcoes([{rotulo:'Confirmar',aoClicar:confirmar},
+ await botFala('Pra marcar, preciso do seu aceite: seus dados (nome e telefone) servem só pro agendamento. Lê a Privacidade e os Termos nos links do rodapé.');
+ opcoes([{rotulo:'Aceito e confirmar',aoClicar:confirmar},
          {rotulo:'Mudar dia/horário',aoClicar:passoDia},
          {rotulo:'Começar de novo',aoClicar:passoServico}])}
+async function excluirDados(agId){await botFala('Isso apaga esse agendamento e anonimiza seu cadastro. Confirma?');
+ opcoes([{rotulo:'Sim, excluir',aoClicar:async()=>{try{
+   const r=await fetch('/api/privacidade/excluir',{method:'POST',headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({telefone:sel.telefone,agendamento_id:agId})});
+   const j=await r.json();if(!r.ok)throw new Error(j.erro||'Não consegui excluir');
+   await botFala('Pronto: agendamento excluído'+(j.cadastro_anonimizado?' e cadastro anonimizado.':'.'));
+  }catch(e){await botFala(e.message)}}},
+  {rotulo:'Não, manter',aoClicar:passoServico}])}
 async function confirmar(){await botFala('Confirmando…');
  try{const r=await fetch('/api/agendar',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({servico_id:sel.servico.id,profissional_id:sel.profissional,data:sel.data,
-     hora:sel.hora,nome:sel.nome,telefone:sel.telefone})});
+     hora:sel.hora,nome:sel.nome,telefone:sel.telefone,consentimento:true,consentimento_versao:1})});
   const j=await r.json();if(!r.ok)throw new Error(j.erro||'Não consegui agendar');
   const a=j.agendamento;
-  await botFala(`Confirmado, ${a.nome.split(' ')[0]}!\n${a.servico} com ${a.profissional||a.barbeiro}\nDia ${a.data.slice(8,10)}/${a.data.slice(5,7)} às ${a.hora} · ${real(a.preco_centavos)}\n\nChega uns minutinhos antes. Pra remarcar, chama o negócio. Obrigado!`);
-  opcoes([{rotulo:'Marcar outro horário',aoClicar:passoServico}]);
+  await botFala(`Confirmado, ${a.nome.split(' ')[0]}!\n${a.servico} com ${a.profissional||a.barbeiro}\nDia ${a.data.slice(8,10)}/${a.data.slice(5,7)} às ${a.hora} · ${real(a.preco_centavos)}\nCódigo do agendamento: ${a.id}\nGuarda esse código: com ele e seu telefone você exclui seus dados quando quiser.\n\nChega uns minutinhos antes. Pra remarcar, chama o negócio. Obrigado!`);
+  opcoes([{rotulo:'Marcar outro horário',aoClicar:passoServico},
+          {rotulo:'Excluir meus dados',aoClicar:()=>excluirDados(a.id)}]);
  }catch(e){await botFala(e.message);
   opcoes([{rotulo:'Escolher outro horário',aoClicar:passoDia},{rotulo:'Começar de novo',aoClicar:passoServico}])}}
 (async()=>{try{const r=await fetch('/api/config');CFG=await r.json();
