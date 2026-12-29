@@ -57,14 +57,6 @@ nav svg{width:21px;height:21px}
 .tipo b{font-size:18px}.tipo span{color:var(--suave);font-size:14px}
 @keyframes entra{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
-
-main[data-tipo=barbearia] nav{background:#8a5a16}
-main[data-tipo=oficina] nav{background:#475569}
-main[data-tipo=salao] nav{background:#9d4a6b}
-main[data-tipo=estetica] nav{background:#b4653a}
-main[data-tipo=clinica] nav{background:#dff2ec}
-main[data-tipo=barbearia] nav button,main[data-tipo=oficina] nav button,main[data-tipo=salao] nav button,main[data-tipo=estetica] nav button{color:#f5ead2}
-main[data-tipo=clinica] nav button{color:#33544e}
 </style></head><body><main id="app" data-padrao="listra">
 <header><div class="marca"><div class="sigla" id="sigla">AG</div><div><div id="negocio">Agenda do Dono</div><div id="donoNome"></div></div></div>
 <h1 id="titulo">Olá!</h1><p class="sub" id="resumoTopo"></p></header>
@@ -87,12 +79,12 @@ function aplicarTema(t){if(!t)return;const c=t.cores||{},r=document.documentElem
  for(const k in mapa)if(c[k])r.setProperty(mapa[k],c[k]);
  if(t.forma){r.setProperty('--raio',t.forma.raio);r.setProperty('--fonte-titulo',t.forma.fonte)}
  r.setProperty('--linha',(['salao','estetica','clinica'].includes(t.tipo)?'#2b1a221f':'#ffffff1f'));
- $('app').dataset.padrao=t.padrao||'ponto'; if(t.tipo)$('app').dataset.tipo=t.tipo; $('sigla').textContent=t.sigla||'AG';
+ $('app').dataset.padrao=t.padrao||'ponto'; $('sigla').textContent=t.sigla||'AG';
  if(t.linguagem)LING={...LING,...t.linguagem}; CAMPOS=t.campos||[];}
 async function api(path,opts={}){if(DEMO)return demoApi(path,opts);
  const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json','x-dono-token':TOKEN}});
  const j=await r.json().catch(()=>({})); if(!r.ok)throw new Error(j.erro||'Erro '+r.status); return j;}
-function telaTipo(){const tipos=[['barbearia','Barbearia','Corte, barba e horário do cliente'],['salao','Salão de beleza','Cabelo, unhas e química anterior'],['estetica','Estética','Procedimento, região e cuidado'],['clinica','Clínica','Paciente, sala e convênio'],['oficina','Oficina','Carro, placa e ordem de serviço']];
+function telaTipo(){const tipos=[['barbearia','Barbearia','Corte, barba e horário do cliente'],['salao','Salão de beleza','Cabelo, unhas e química anterior'],['estetica','Estética','Procedimento, região e cuidado'],['clinica','Clínica','Paciente, sala e convênio'],['oficina','Oficina','Carro, placa e ordem de serviço'],['outro','Outro serviço','Qualquer atendimento com horário']];
  $('titulo').textContent='Olá! Qual é o seu tipo de serviço?';$('resumoTopo').textContent='Escolhe um para montar a agenda do teu jeito.';
  $('conteudo').innerHTML=tipos.map((t,i)=>`<button class="tipo" style="animation-delay:${i*70}ms" onclick="escolherTipo('${t[0]}')"><b>${t[1]}</b><span>${t[2]}</span></button>`).join('');}
 function escolherTipo(t){tipoDemo=t;demoAgs=null;aplicarTema(TEMAS_DEMO[t]);telaLogin()}
