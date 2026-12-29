@@ -294,10 +294,14 @@ export function criarServidor() {
     try {
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/agendar')) return servirPagina(res, 'agendar.html');
       if (req.method === 'GET' && url.pathname === '/dono') return servirPagina(res, 'dono.html');
-      if (req.method === 'GET' && url.pathname === '/marca-ai') return servirPagina(res, 'marca-ai.html');
+      if (req.method === 'GET' && (url.pathname === '/app' || url.pathname === '/marca-ai')) return servirPagina(res, 'app.html');
       if (req.method === 'GET' && url.pathname === '/health') { res.writeHead(200); return res.end('ok'); }
 
       if (url.pathname.startsWith('/api/')) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dono-token');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+        if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         if (!rateLimit(req, req.method === 'POST' ? 15 : 90)) return json(res, 429, { erro: 'Calma aí, tenta de novo em 1 minuto.' });
 
         if (req.method === 'GET' && url.pathname === '/api/config') {
