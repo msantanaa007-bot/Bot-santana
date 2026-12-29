@@ -17,6 +17,8 @@ const PORT = env.PORT || 3000;
 const SUPABASE_URL = (env.SUPABASE_URL || '').replace(/\/$/, '');
 const SERVICE_KEY = env.SUPABASE_SERVICE_ROLE_KEY; // secret: só servidor, nunca navegador
 const DONO_TOKEN = env.DONO_ACCESS_TOKEN || '';    // senha do app do dono, só servidor
+const DONO_TOKEN_HASH = (env.DONO_ACCESS_TOKEN_HASH || '').toLowerCase(); // preferido: sha256 hex da senha
+const CORS_ORIGINS = (env.CORS_ORIGINS || '').split(',').map(x=>x.trim()).filter(Boolean);
 const WA_TOKEN = env.WHATSAPP_TOKEN;
 const WA_PHONE_ID = env.WHATSAPP_PHONE_NUMBER_ID;
 const VERIFY_TOKEN = env.WHATSAPP_VERIFY_TOKEN;
@@ -87,6 +89,7 @@ async function horariosLivres(b, servico, barbeiroId, data) {
 }
 
 async function agendarWeb(body) {
+  if (body?.consentimento !== true) throw Object.assign(new Error('Aceite a Política de Privacidade e os Termos para agendar'), { status: 400 });
   const nome = String(body?.nome || '').trim().replace(/\s+/g, ' ');
   const telefone = normalizaTelefone(body?.telefone);
   if (nome.length < 2 || nome.length > 80 || /[<>]/.test(nome)) throw Object.assign(new Error('Nome inválido'), { status: 400 });
@@ -164,12 +167,12 @@ async function donoSemana(data) {
 
 // ---------- WhatsApp (fluxo anterior, intacto) ----------
 async function sendWhats(to, text) {
-  if (!WA_TOKEN || !WA_PHONE_ID) { console.log('[sem token WhatsApp] enviaria para', to, ':', text); return; }
+  if (!WA_TOKEN || !WA_PHONE_ID) { logSeguro('whatsapp_sem_token'); return; }
   const r = await fetch(`https://graph.facebook.com/v21.0/${WA_PHONE_ID}/messages`, {
     method: 'POST', headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } })
   });
-  if (!r.ok) console.error('WhatsApp envio falhou', r.status, await r.text());
+  if (!r.ok) { await r.text().catch(()=> ''); logSeguro('whatsapp_envio_falhou', r.status); }
 }
 export function parseHorario(texto, agora = new Date()) {
   const m = texto.toLowerCase().match(/(\d{1,2}):(\d{2})/); if (!m) return null;
@@ -201,7 +204,7 @@ async function handleMessage(from, textoBruto) {
   if (conv.estado === 'inicio' || /agendar|oi|olá|ola/i.test(texto)) {
     const servicos = await servicosAtivos(b.id);
     await save('servico', { servicos: servicos.map(s => s.id) });
-    return reply('Oi! Qual serviço?\n' + servicos.map((s, i) => `${i + 1}. ${s.nome} — R$ ${(s.preco_centavos / 100).toFixed(2).replace('.', ',')}`).join('\n') + '\nOu manda "humano".');
+    return reply('Oi! Sou o robô de agendamento (atendimento automatizado; manda "humano" pra falar com o negócio). Seus dados servem só pra marcar o horário — privacidade em /privacidade do link de agendamento. Qual serviço?\n' + servicos.map((s, i) => `${i + 1}. ${s.nome} — R$ ${(s.preco_centavos / 100).toFixed(2).replace('.', ',')}`).join('\n') + '\nOu manda "humano".');
   }
   if (conv.estado === 'servico') {
     const servicos = await servicosAtivos(b.id);
@@ -252,17 +255,78 @@ async function handleMessage(from, textoBruto) {
   return reply('Manda "agendar" para marcar ou "humano" para falar com o negócio.');
 }
 
+// Exclusão de dados (LGPD): cliente prova posse com telefone + código do
+// agendamento (UUID entregue na confirmação). Apaga o agendamento e, se não
+// restar outro, anonimiza o cadastro e apaga a conversa.
+async function excluirDadosCliente(body) {
+  const telefone = normalizaTelefone(body?.telefone);
+  const agId = String(body?.agendamento_id || '');
+  if (!telefone || !/^[\w-]{8,64}$/.test(agId)) throw Object.assign(new Error('Telefone ou código do agendamento inválido'), { status: 400 });
+  const b = await negocio();
+  const [cliente] = await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${telefone}&select=id`);
+  if (!cliente) throw Object.assign(new Error('Não encontrado'), { status: 404 });
+  const [ag] = await db(`agendamentos?id=eq.${q(agId)}&barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}&select=id`);
+  if (!ag) throw Object.assign(new Error('Não encontrado'), { status: 404 });
+  await db(`agendamentos?id=eq.${q(agId)}&barbearia_id=eq.${b.id}`, { method: 'DELETE' });
+  const restantes = await db(`agendamentos?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}&select=id&limit=1`);
+  let anonimizado = false;
+  if (!restantes.length) {
+    await db(`conversas?barbearia_id=eq.${b.id}&whatsapp=eq.${telefone}`, { method: 'DELETE' });
+    await db(`clientes?id=eq.${cliente.id}&barbearia_id=eq.${b.id}`, { method: 'PATCH',
+      body: JSON.stringify({ nome: 'Cliente excluído', whatsapp: 'excluido-' + cliente.id }) });
+    anonimizado = true;
+  }
+  return { ok: true, agendamento_excluido: true, cadastro_anonimizado: anonimizado };
+}
+// Dono executa pedido de exclusão recebido por qualquer canal.
+async function donoExcluirCliente(clienteId) {
+  const b = await negocio();
+  const [cliente] = await db(`clientes?id=eq.${q(clienteId)}&barbearia_id=eq.${b.id}&select=id,whatsapp`);
+  if (!cliente) throw Object.assign(new Error('Cliente não encontrado'), { status: 404 });
+  await db(`agendamentos?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}`, { method: 'DELETE' });
+  await db(`conversas?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}`, { method: 'DELETE' });
+  await db(`clientes?id=eq.${cliente.id}&barbearia_id=eq.${b.id}`, { method: 'DELETE' });
+  return { ok: true, cliente_excluido: true };
+}
+// Log sem dado sensível: só evento + código, nunca telefone/nome/mensagem/token.
+export function logSeguro(evento, codigo = '') {
+  const limpo = String(evento).replace(/[^a-z0-9_]/gi, '_').slice(0, 60);
+  console.error(JSON.stringify({ evento: limpo, codigo: String(codigo).replace(/[^0-9]/g, '').slice(0, 6), em: new Date().toISOString() }));
+}
 // ---------- HTTP ----------
 const hits = new Map();
-function rateLimit(req, limite) {
-  const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress || '?';
-  const agora = Date.now(), janela = (hits.get(ip) || []).filter(t => agora - t < 60000);
-  janela.push(agora); hits.set(ip, janela);
+const ipDe = (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?';
+function rateLimit(req, limite, balde = 'geral', janelaMs = 60000) {
+  const chave = balde + ':' + ipDe(req);
+  const agora = Date.now();
+  const janela = (hits.get(chave) || []).filter(t => agora - t < janelaMs);
+  janela.push(agora); hits.set(chave, janela);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some(t => agora - t < janelaMs)) hits.delete(k);
   return janela.length <= limite;
 }
+// Trava de força bruta na senha do dono: 5 falhas = 15 min bloqueado por IP.
+const falhasDono = new Map();
+function donoBloqueado(req) {
+  const f = falhasDono.get(ipDe(req));
+  return !!f && f.n >= 5 && Date.now() - f.ultima < 15 * 60000;
+}
+function registrarFalhaDono(req) {
+  const ip = ipDe(req), f = falhasDono.get(ip) || { n: 0, ultima: 0 };
+  if (Date.now() - f.ultima > 15 * 60000) f.n = 0;
+  f.n++; f.ultima = Date.now(); falhasDono.set(ip, f);
+}
+function cabecalhosSeguranca(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (String(req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https')
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+}
 function json(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
 function lerBody(req) {
@@ -274,16 +338,23 @@ function lerBody(req) {
   });
 }
 function donoAutorizado(req) {
+  const recebido = String(req.headers['x-dono-token'] || '');
+  if (!recebido) return false;
+  if (DONO_TOKEN_HASH) {
+    const hash = crypto.createHash('sha256').update(recebido).digest('hex');
+    const a = Buffer.from(hash), b = Buffer.from(DONO_TOKEN_HASH);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
   if (!DONO_TOKEN) return false;
-  const recebido = Buffer.from(String(req.headers['x-dono-token'] || ''));
-  const esperado = Buffer.from(DONO_TOKEN);
-  return recebido.length === esperado.length && crypto.timingSafeEqual(recebido, esperado);
+  const a = Buffer.from(recebido), b = Buffer.from(DONO_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+const donoConfigurado = () => !!(DONO_TOKEN || DONO_TOKEN_HASH);
 function servirPagina(res, arquivo) {
   const alvo = path.join(PUBLIC_DIR, arquivo);
   if (!alvo.startsWith(PUBLIC_DIR) || !fs.existsSync(alvo)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache',
-    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://bot-santana-2y9i.onrender.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
   res.end(fs.readFileSync(alvo));
 }
 const dataValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !Number.isNaN(new Date(`${d}T12:00:00-03:00`));
@@ -291,18 +362,31 @@ const dataValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !Number.isNaN(n
 export function criarServidor() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    cabecalhosSeguranca(req, res);
     try {
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/agendar')) return servirPagina(res, 'agendar.html');
-      if (req.method === 'GET' && url.pathname === '/dono') return servirPagina(res, 'dono.html');
-      if (req.method === 'GET' && (url.pathname === '/app' || url.pathname === '/marca-ai')) return servirPagina(res, 'app.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/agendar')) return servirPagina(res, 'agendar.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/dono') return servirPagina(res, 'dono.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/app' || url.pathname === '/marca-ai')) return servirPagina(res, 'app.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/privacidade') return servirPagina(res, 'privacidade.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/termos') return servirPagina(res, 'termos.html');
       if (req.method === 'GET' && url.pathname === '/health') { res.writeHead(200); return res.end('ok'); }
 
       if (url.pathname.startsWith('/api/')) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dono-token');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+        // CORS: público só leitura/agendar; painel do dono só origens liberadas
+        // (mesma origem não precisa de CORS; APK usa ponte nativa).
+        const origem = String(req.headers.origin || '');
+        const ehDono = url.pathname.startsWith('/api/dono/');
+        if (origem && (!ehDono || CORS_ORIGINS.includes(origem))) {
+          res.setHeader('Access-Control-Allow-Origin', ehDono ? origem : '*');
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dono-token');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        }
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-        if (!rateLimit(req, req.method === 'POST' ? 15 : 90)) return json(res, 429, { erro: 'Calma aí, tenta de novo em 1 minuto.' });
+        const balde = url.pathname === '/api/agendar' ? ['agendar', 10]
+          : url.pathname === '/api/privacidade/excluir' ? ['excluir', 5]
+          : ehDono ? ['dono', 60] : ['api', req.method === 'POST' ? 15 : 90];
+        if (!rateLimit(req, balde[1], balde[0])) return json(res, 429, { erro: 'Calma aí, tenta de novo em 1 minuto.' });
 
         if (req.method === 'GET' && url.pathname === '/api/config') {
           const b = await negocio();
@@ -323,9 +407,15 @@ export function criarServidor() {
         if (req.method === 'POST' && url.pathname === '/api/agendar') {
           return json(res, 201, { ok: true, agendamento: await agendarWeb(await lerBody(req)) });
         }
+        if (req.method === 'POST' && url.pathname === '/api/privacidade/excluir') {
+          return json(res, 200, await excluirDadosCliente(await lerBody(req)));
+        }
         if (url.pathname.startsWith('/api/dono/')) {
-          if (!DONO_TOKEN) return json(res, 503, { erro: 'DONO_ACCESS_TOKEN não configurado no servidor' });
-          if (!donoAutorizado(req)) return json(res, 401, { erro: 'Senha do dono inválida' });
+          if (!donoConfigurado()) return json(res, 503, { erro: 'Senha do dono não configurada no servidor' });
+          if (donoBloqueado(req)) return json(res, 429, { erro: 'Muitas tentativas. Espera 15 minutos.' });
+          if (!donoAutorizado(req)) { registrarFalhaDono(req); return json(res, 401, { erro: 'Senha do dono inválida' }); }
+          const mc = url.pathname.match(/^\/api\/dono\/clientes\/([\w-]+)$/);
+          if (req.method === 'DELETE' && mc) return json(res, 200, await donoExcluirCliente(mc[1]));
           if (req.method === 'GET' && (url.pathname === '/api/dono/hoje' || url.pathname === '/api/dono/semana')) {
             const data = url.searchParams.get('data') || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Fortaleza' });
             if (!dataValida(data)) return json(res, 400, { erro: 'Data inválida' });
@@ -371,10 +461,16 @@ export function criarServidor() {
         res.writeHead(403); return res.end('verify token inválido');
       }
       if (req.method === 'POST' && url.pathname === '/webhook') {
-        let raw = ''; req.on('data', c => raw += c); req.on('end', async () => {
+        if ((WA_TOKEN || WA_PHONE_ID) && !APP_SECRET) { res.writeHead(503); return res.end('webhook não configurado'); }
+        if (!rateLimit(req, 120, 'webhook')) { res.writeHead(429); return res.end('calma'); }
+        let raw = '', tamanho = 0;
+        req.on('data', c => { tamanho += c.length; if (tamanho <= 262144) raw += c; });
+        req.on('end', async () => {
+          if (tamanho > 262144) { res.writeHead(413); return res.end('body grande demais'); }
           if (APP_SECRET) {
-            const sig = 'sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex');
-            if (sig !== req.headers['x-hub-signature-256']) { res.writeHead(403); return res.end('assinatura inválida'); }
+            const sig = Buffer.from('sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex'));
+            const recebida = Buffer.from(String(req.headers['x-hub-signature-256'] || ''));
+            if (sig.length !== recebida.length || !crypto.timingSafeEqual(sig, recebida)) { res.writeHead(403); return res.end('assinatura inválida'); }
           }
           res.writeHead(200); res.end('ok');
           try {
@@ -382,13 +478,13 @@ export function criarServidor() {
             for (const entry of body.entry || []) for (const ch of entry.changes || [])
               for (const msg of ch.value?.messages || [])
                 if (msg.type === 'text') await handleMessage(msg.from, msg.text.body);
-          } catch (e) { console.error(e); }
+          } catch (e) { logSeguro('webhook_erro', e.status || 500); }
         });
         return;
       }
       res.writeHead(404); res.end('not found');
     } catch (e) {
-      console.error(e.message);
+      logSeguro('erro_servidor', e.status || 500);
       if (!res.headersSent) json(res, e.status && e.status < 500 ? e.status : 500,
         { erro: e.status && e.status < 500 ? e.message : 'Erro no servidor, tenta de novo.' });
     }
