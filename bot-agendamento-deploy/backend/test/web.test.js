@@ -40,12 +40,17 @@ const mock = http.createServer((req, res) => {
           ['pendente', 'confirmado'].includes(a.status) && a.inicio < body.fim && body.inicio < a.fim);
         if (conflito) return send(400, { code: '23P01', message: 'exclusion constraint agendamentos_barbeiro_id_tstzrange_excl' });
       }
-      const row = { id: 'id' + (++seq), criado_em: new Date().toISOString(), ...body };
+      const row = { id: 'id-teste-' + (++seq), criado_em: new Date().toISOString(), ...body };
       tabelas[tabela].push(row); return send(201, [row]);
     }
     if (req.method === 'PATCH') {
       const rows = filtra(tabelas[tabela] || [], url.searchParams);
       rows.forEach(r => Object.assign(r, body)); return send(200, rows);
+    }
+    if (req.method === 'DELETE') {
+      const rows = filtra(tabelas[tabela] || [], url.searchParams);
+      tabelas[tabela] = (tabelas[tabela] || []).filter(r => !rows.includes(r));
+      return send(200, rows);
     }
     send(404, {});
   });
@@ -76,7 +81,7 @@ test('página pública e config sem segredo', async () => {
 });
 
 test('agenda, primeiro livre pula ocupado, conflito total dá 409', async () => {
-  const dados = { servico_id: 's1', data: amanha, hora: '09:00', nome: 'Cliente Teste', telefone: '88 99999-0001' };
+  const dados = { servico_id: 's1', data: amanha, hora: '09:00', nome: 'Cliente Teste', telefone: '88 99999-0001', consentimento: true };
   let r = await post('/api/agendar', { ...dados, profissional_id: 'bb1' });
   assert.equal(r.status, 201);
   const ag1 = (await r.json()).agendamento;
@@ -125,6 +130,31 @@ test('validação e app do dono protegido', async () => {
   r = await fetch(`${base}/api/dono/agendamentos/${id}`, { method: 'PATCH',
     headers: { 'Content-Type': 'application/json', 'x-dono-token': 'senha-dono-teste' }, body: JSON.stringify({ status: 'cancelado' }) });
   assert.equal(r.status, 200);
+});
+
+test('segurança/LGPD: headers, privacidade, consentimento e exclusão', async () => {
+  const r = await fetch(base + '/privacidade');
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /Política de Privacidade/);
+  assert.equal(r.headers.get('x-frame-options'), 'DENY');
+  assert.match(r.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+  assert.equal((await fetch(base + '/termos')).status, 200);
+  // sem consentimento não agenda
+  let x = await post('/api/agendar', { servico_id: 's1', profissional_id: 'primeiro', data: amanha, hora: '11:00', nome: 'Sem Aceite', telefone: '88 99999-0010' });
+  assert.equal(x.status, 400);
+  // agenda e exclui com telefone + código
+  x = await post('/api/agendar', { servico_id: 's1', profissional_id: 'primeiro', data: amanha, hora: '11:00', nome: 'Para Excluir', telefone: '88 99999-0011', consentimento: true });
+  assert.equal(x.status, 201);
+  const ag = (await x.json()).agendamento;
+  x = await post('/api/privacidade/excluir', { telefone: '88 99999-9999', agendamento_id: ag.id });
+  assert.equal(x.status, 404); // telefone errado não exclui
+  x = await post('/api/privacidade/excluir', { telefone: '88 99999-0011', agendamento_id: ag.id });
+  assert.equal(x.status, 200);
+  const j = await x.json();
+  assert.equal(j.agendamento_excluido, true); assert.equal(j.cadastro_anonimizado, true);
+  // CORS do painel não abre pra qualquer origem
+  const cors = await fetch(base + '/api/dono/hoje', { headers: { Origin: 'https://site-malicioso.example', 'x-dono-token': 'senha-dono-teste' } });
+  assert.equal(cors.headers.get('access-control-allow-origin'), null);
 });
 
 test.after(() => { app.close(); mock.close(); });
