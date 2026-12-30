@@ -1,6 +1,14 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Marca Aí</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Marca Aí">
 <style>
 :root{--fundo:#0b0d12;--sup:#171a21;--acc:#d9a441;--acc2:#f0c56a;--esc:#7a5514;--txt:#f5f1e8;--suave:#cfc7b8;--cab:#2a1c0d;--raio:18px;--titulo:Georgia,serif;--linha:#ffffff22;--sombra:#000a}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -58,6 +66,13 @@ h2{font-family:var(--titulo);font-weight:600;font-size:24px;margin:22px 0 2px}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom));width:min(394px,calc(100% - 28px));background:#1d2129;color:#fff;border:1px solid #ffffff2a;border-radius:16px;padding:14px 16px;display:none;justify-content:space-between;gap:12px;box-shadow:0 18px 36px #000b;z-index:5}
 #toast button{background:none;border:0;color:#f0c56a;font-weight:800}
 .erro{color:#ff9a8a;min-height:20px}.verde{color:#69e29a}
+button{transition:transform .06s ease,box-shadow .06s ease,opacity .06s ease}
+button.tocado{transform:translateY(4px) scale(.985)}
+button:disabled{opacity:.55;pointer-events:none}
+.skel{margin-top:14px;border-radius:22px;padding:17px;background:var(--sup);border:1px solid var(--linha)}
+.skel i{display:block;height:16px;border-radius:999px;margin:10px 0;background:linear-gradient(90deg,#ffffff10 25%,#ffffff24 50%,#ffffff10 75%);background-size:200% 100%;animation:skel 1.1s linear infinite}
+.skel i:first-child{width:45%;height:34px}.skel i:nth-child(2){width:80%}.skel i:nth-child(3){width:62%}
+@keyframes skel{to{background-position:-200% 0}}
 
 /* ===== v7: agenda real, abas fixas ===== */
 .semana{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:6px}
@@ -288,13 +303,17 @@ async function carregarReal(){
   tema(tipo);
   if(tipo==='clinica'&&especialidade)$('donoNome').textContent=especialidade+' · com '+RAMOS[tipo].dono;
 }
-async function patchAg(id,corpo,msg){
+let ultimoBotao=null;
+addEventListener('pointerdown',e=>{const b=e.target.closest('button');if(b)b.classList.add('tocado')},true);
+addEventListener('click',e=>{ultimoBotao=e.target.closest('button')},true);
+async function patchAg(id,corpo,msg){const b=ultimoBotao;if(b){b.disabled=true;b.setAttribute('aria-busy','true')}
   try{await apiReq('PATCH','/api/dono/agendamentos/'+id,corpo);await carregarReal();render();if(msg)toast(msg);}
-  catch(e){toast(e.message);if(e.status===401)sairReal();}
+  catch(e){if(b){b.disabled=false;b.removeAttribute('aria-busy');b.classList.remove('tocado')}
+   toast(e.message);if(e.status===401)sairReal();}
 }
 function sairReal(){TOKEN='';localStorage.removeItem('marcaai_token');telaTipo();}
 
-let tipo=null,aba='Principal',filtro='Marcados';
+let tipo=null,aba='Principal',filtro='Marcados',mostrarAte=6,manterScroll=false;
 const real=c=>'R$ '+(c/100).toFixed(2).replace('.',',');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ICONE={
@@ -355,7 +374,7 @@ function login(){const t=tipo;$('abas').style.display='none';tema(t);if(t==='cli
  <button class="btn2" style="width:100%;margin-top:12px" onclick="telaTipo()">Trocar tipo de serviço</button></div>`;
  $('senha').addEventListener('keydown',e=>{if(e.key==='Enter')entrar()});}
 async function entrarReal(){
-  $('conteudo').innerHTML='<div class="card anim">Carregando agenda… o servidor grátis pode demorar pra acordar.</div>';
+  $('conteudo').innerHTML='<div class="skel" aria-label="Carregando agenda"><i></i><i></i><i></i></div><div class="skel"><i></i><i></i><i></i></div><p class="sub">Carregando agenda… o servidor grátis pode demorar pra acordar.</p>';
   try{await carregarReal();localStorage.setItem('marcaai_token',TOKEN);
     localStorage.setItem('marcaai_tipo',tipo);localStorage.setItem('marcaai_espec',especialidade||'');
     $('abas').style.display='flex';aba='Principal';render();}
@@ -373,6 +392,9 @@ function card(a,acoes,proximo,i){const st={confirmado:['Confirmado',''],atendido
  ${a.extra?`<div class="meta"><b>${RAMOS[tipo].campo||'Detalhe'}:</b> ${esc(a.extra)}</div>`:''}${a.placa?`<span class="placa">${esc(a.placa)}</span><br>`:''}
  <span class="selo ${st[1]}">${st[0]}</span>${a.marcado?' <span class="selo">em Ações</span>':''}${a.pago?` <span class="selo ok">Pago · ${a.pago}</span>`:''}</div>
  <div class="preco">${real(a.preco)}</div></div>${acoes||''}</article>`}
+function verMais(){manterScroll=true;mostrarAte+=6;render()}
+function aosPoucos(lista,fn){const corte=lista.slice(0,mostrarAte).map(fn).join('');
+ return corte+(lista.length>mostrarAte?`<button class="btn2" style="width:100%;margin-top:12px" onclick="verMais()">Ver mais (${lista.length-mostrarAte})</button>`:'')}
 function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
  const previsto=dia.reduce((s,a)=>s+a.preco,0),recebido=dia.filter(a=>a.pago).reduce((s,a)=>s+a.preco,0);
  const proximo=ags.find(a=>a.status==='confirmado');
@@ -384,9 +406,9 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
   $('resumoTopo').textContent=proximo?`Próximo: ${proximo.hora} · ${proximo.cliente}`:'Ninguém esperando hoje';
   h=`<div class="hero anim">${motivo()}<small>GANHO PREVISTO DE HOJE</small><div class="valor">${real(previsto)}</div>
   <div>${dia.length} ${r.dia} · recebido ${real(recebido)}</div></div>`
-  +ags.map((a,i)=>card(a,a.status==='confirmado'?`<div class="acoes">
+  +aosPoucos(ags,(a,i)=>card(a,a.status==='confirmado'?`<div class="acoes">
    <button class="btn2" onclick="patchAg('${a.id}',{status:'atendido'},'${r.feito}')">${r.feito}</button>
-   <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true},'Marcado em Ações')">${r.faltou}</button></div>`:'',a===proximo,i)).join('')
+   <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true},'Marcado em Ações')">${r.faltou}</button></div>`:'',a===proximo,i))
   +((tipo==='clinica'&&especialidade&&ESPEC[especialidade].exames)?`<h2>Exames de ${esc(especialidade)}</h2><p class="sub">Exames e procedimentos que a área realiza.</p><div class="chips">${ESPEC[especialidade].exames.map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div>`:'')
   +`<h2>Serviços do ramo</h2><p class="sub">Preço e duração editáveis pelo dono.</p>
     <div class="chips">${r.servicos.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}</div>`;}
@@ -403,21 +425,21 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
  if(aba==='Ações'){$('titulo').textContent='Ações';$('resumoTopo').textContent='Quem não foi como esperado fica marcado aqui';
   const lista=filtro==='Marcados'?SEMANA.filter(a=>a.marcado||a.status==='faltou'):filtro==='Hoje'?ags:SEMANA;
   h=`<div class="filtros">${['Marcados','Hoje','Semana'].map(f=>`<button class="btn2 ${filtro===f?'sel':''}" onclick="filtro='${f}';render()">${f}</button>`).join('')}</div>`
-  +(lista.map((a,i)=>card(a,`<div class="acoes">
+  +(aosPoucos(lista,(a,i)=>card(a,`<div class="acoes">
    <button class="btn2 ${a.marcado?'sel':''}" onclick="patchAg('${a.id}',{marcado_acoes:${a.marcado?'false':'true'}})">${a.marcado?'Marcado':'Deixar marcado'}</button>
-   <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true})">${r.faltou}</button></div>`,false,i)).join('')
+   <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true})">${r.faltou}</button></div>`,false,i))
    ||'<div class="card anim">Ninguém marcado. Bom sinal.</div>');}
  if(aba==='Caixa'){$('titulo').textContent='Caixa';$('resumoTopo').textContent='Toca pra registrar como cada um pagou';
   const falta=previsto-recebido,pct=previsto?Math.round(recebido/previsto*100):0;
   h=`<div class="hero anim">${motivo()}<small>FALTA RECEBER</small><div class="valor">${real(falta)}</div>
   <div>Recebido ${real(recebido)} de ${real(previsto)} · ${pct}%</div>
   <div class="barra"><i style="width:${pct}%"></i></div></div>`
-  +[...ags].sort((a,b)=>(a.pago?1:0)-(b.pago?1:0)).map((a,i)=>card(a,(a.pago||a.status==='faltou')?'':`<div class="acoes">
-   ${[['Pix','pix'],['Cartão','cartao'],['Dinheiro','dinheiro']].map(([p,v])=>`<button class="btn2" onclick="patchAg('${a.id}',{forma_pagamento:'${v}',status:'atendido'},'Pagamento registrado')">${p}</button>`).join('')}</div>`,false,i)).join('');}
- $('conteudo').innerHTML=h;window.scrollTo(0,0);}
+  +aosPoucos([...ags].sort((a,b)=>(a.pago?1:0)-(b.pago?1:0)),(a,i)=>card(a,(a.pago||a.status==='faltou')?'':`<div class="acoes">
+   ${[['Pix','pix'],['Cartão','cartao'],['Dinheiro','dinheiro']].map(([p,v])=>`<button class="btn2" onclick="patchAg('${a.id}',{forma_pagamento:'${v}',status:'atendido'},'Pagamento registrado')">${p}</button>`).join('')}</div>`,false,i));}
+ $('conteudo').innerHTML=h;if(manterScroll)manterScroll=false;else{mostrarAte=6;window.scrollTo(0,0)}}
 (function(){const t=localStorage.getItem('marcaai_tipo');
  if(TOKEN&&t&&RAMOS[t]){tipo=t;especialidade=localStorage.getItem('marcaai_espec')||'';
    if(t==='clinica'&&especialidade&&ESPEC[especialidade]){const x=ESPEC[especialidade],r=RAMOS.clinica;r.sigla=x.sigla;r.campo=x.campo;r.feito=x.feito;r.servicos=x.servicos;r.cores[2]=x.cor;}
    $('sigla').style.display='';tema(t);entrarReal();}
  else telaTipo();})();
-</script></body></html>
+</script><script>if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));}</script></body></html>
