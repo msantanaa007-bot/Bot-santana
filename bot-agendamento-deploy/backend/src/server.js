@@ -17,14 +17,22 @@ const PORT = env.PORT || 3000;
 const SUPABASE_URL = (env.SUPABASE_URL || '').replace(/\/$/, '');
 const SERVICE_KEY = env.SUPABASE_SERVICE_ROLE_KEY; // secret: só servidor, nunca navegador
 const DONO_TOKEN = env.DONO_ACCESS_TOKEN || '';    // senha do app do dono, só servidor
+const DONO_TOKEN_HASH = (env.DONO_ACCESS_TOKEN_HASH || '').toLowerCase(); // preferido: sha256 hex da senha
+const CORS_ORIGINS = (env.CORS_ORIGINS || '').split(',').map(x=>x.trim()).filter(Boolean);
 const WA_TOKEN = env.WHATSAPP_TOKEN;
 const WA_PHONE_ID = env.WHATSAPP_PHONE_NUMBER_ID;
 const VERIFY_TOKEN = env.WHATSAPP_VERIFY_TOKEN;
 const APP_SECRET = env.WHATSAPP_APP_SECRET || '';
-const NEGOCIO_SLUG = env.NEGOCIO_SLUG || env.BARBEARIA_SLUG || 'exemplo';
+const NEGOCIO_SLUG = env.NEGOCIO_SLUG || env.BARBEARIA_SLUG || ''; // sem slug fixo: link ?n=slug ou env
 const NEGOCIO_TIPO = env.NEGOCIO_TIPO || 'barbearia';
 const DONO_NOME = env.DONO_NOME || ''; // nome do dono; coluna dono_nome no banco vence // modelo inicial; coluna tipo no banco vence quando existir
-const HORARIOS = ['09:00','09:40','10:20','11:00','14:00','14:40','15:20','16:00','16:40','17:20'];
+const HORARIOS_PADRAO = ['09:00','09:40','10:20','11:00','14:00','14:40','15:20','16:00','16:40','17:20'];
+const DIAS_PADRAO = [1,2,3,4,5,6]; // seg-sab; domingo fechado por padrao
+export function horariosDe(b){const h=b?.horarios;return Array.isArray(h)&&h.length&&h.every(x=>/^\d{2}:\d{2}$/.test(x))?h:HORARIOS_PADRAO}
+export function diasDe(b){const d=b?.dias_funcionamento;return Array.isArray(d)&&d.length?d:DIAS_PADRAO}
+export function diaAberto(b,data){const dow=new Date(data+'T12:00:00-03:00').getUTCDay();return diasDe(b).includes(dow)}
+let slugAtual=''; // definido por requisicao (?n=, header x-negocio ou corpo)
+export function slugValido(x){return /^[a-z0-9][a-z0-9-]{1,40}$/.test(String(x||''))}
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 async function db(pathname, opts = {}) {
@@ -41,10 +49,10 @@ async function db(pathname, opts = {}) {
 const q = (s) => encodeURIComponent(s);
 const ehConflito = (e) => /23P01|excl|overlap/i.test(e?.body || '');
 
-async function negocio() {
-  // select=* para aceitar a coluna tipo quando a migração genérica rodar,
-  // sem quebrar antes dela.
-  const [b] = await db(`barbearias?slug=eq.${q(NEGOCIO_SLUG)}&ativa=eq.true&select=*`);
+async function negocio(slug) {
+  const alvo = slugValido(slug) ? slug : (slugValido(slugAtual) ? slugAtual : NEGOCIO_SLUG);
+  if (!alvo) throw Object.assign(new Error('Link sem negócio: usa ?n=slug-do-negocio'), { status: 400 });
+  const [b] = await db(`barbearias?slug=eq.${q(alvo)}&ativa=eq.true&select=*`);
   if (!b) throw Object.assign(new Error('Negócio não encontrado'), { status: 404 });
   return { ...b, dono_nome: b.dono_nome || DONO_NOME, tipo: b.tipo || NEGOCIO_TIPO, modelo: modelo(b.tipo || NEGOCIO_TIPO) };
 }
@@ -56,8 +64,8 @@ const profissionaisAtivos = (bid) => db(`barbeiros?barbearia_id=eq.${bid}&ativo=
 const barbeirosAtivos = profissionaisAtivos;
 
 // Fortaleza = UTC-3 fixo (sem horário de verão). Slot local -> instante ISO.
-export function slotISO(data, hora) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '') || !HORARIOS.includes(hora)) return null;
+export function slotISO(data, hora, horarios) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data || '') || !(horarios||HORARIOS_PADRAO).includes(hora)) return null;
   const d = new Date(`${data}T${hora}:00-03:00`);
   return Number.isNaN(d) ? null : d;
 }
@@ -80,22 +88,24 @@ async function horariosLivres(b, servico, barbeiroId, data) {
   const candidatos = barbeiroId && barbeiroId !== 'primeiro' ? barbeiros.filter(x => x.id === barbeiroId) : barbeiros;
   if (!candidatos.length) throw Object.assign(new Error('Profissional inválido'), { status: 400 });
   const agora = new Date();
-  return HORARIOS.map(hora => {
-    const inicio = slotISO(data, hora), fim = new Date(inicio.getTime() + servico.duracao_min * 60000);
+  if(!diaAberto(b,data)) return horariosDe(b).map(hora=>({hora,livre:false,fechado:true}));
+  return horariosDe(b).map(hora => {
+    const inicio = slotISO(data, hora, horariosDe(b)), fim = new Date(inicio.getTime() + servico.duracao_min * 60000);
     return { hora, livre: inicio > agora && candidatos.some(bb => livreEm(ocupados, bb.id, inicio, fim)) };
   });
 }
 
 async function agendarWeb(body) {
+  if (body?.consentimento !== true) throw Object.assign(new Error('Aceite a Política de Privacidade e os Termos para agendar'), { status: 400 });
   const nome = String(body?.nome || '').trim().replace(/\s+/g, ' ');
   const telefone = normalizaTelefone(body?.telefone);
   if (nome.length < 2 || nome.length > 80 || /[<>]/.test(nome)) throw Object.assign(new Error('Nome inválido'), { status: 400 });
   if (!telefone) throw Object.assign(new Error('Telefone inválido: usa DDD + número'), { status: 400 });
-  const inicio = slotISO(body?.data, body?.hora);
+  const b = await negocio(body?.negocio_slug);
+  if (!diaAberto(b, body?.data)) throw Object.assign(new Error('Fechado nesse dia. Escolhe outro.'), { status: 400 });
+  const inicio = slotISO(body?.data, body?.hora, horariosDe(b));
   if (!inicio || inicio <= new Date()) throw Object.assign(new Error('Horário inválido ou já passou'), { status: 400 });
   if (inicio.getTime() - Date.now() > 30 * 86400000) throw Object.assign(new Error('Só agenda até 30 dias pra frente'), { status: 400 });
-
-  const b = await barbearia();
   const [servicos, barbeiros] = await Promise.all([servicosAtivos(b.id), barbeirosAtivos(b.id)]);
   const servico = servicos.find(s => s.id === body?.servico_id);
   if (!servico) throw Object.assign(new Error('Serviço inválido'), { status: 400 });
@@ -119,7 +129,8 @@ async function agendarWeb(body) {
         inicio: inicio.toISOString(), fim: fim.toISOString(), status: 'confirmado', preco_centavos: servico.preco_centavos }) });
       return { id: ag.id, negocio: b.nome, barbearia: b.nome, servico: servico.nome,
         profissional: bb.nome, barbeiro: bb.nome,
-        data: body.data, hora: body.hora, preco_centavos: servico.preco_centavos, nome };
+        data: body.data, hora: body.hora, preco_centavos: servico.preco_centavos, nome, slug: b.slug,
+        codigo: ag.id.slice(0,8) };
     } catch (e) { if (!ehConflito(e)) throw e; }
   }
   throw Object.assign(new Error('Esse horário acabou de lotar. Escolhe outro.'), { status: 409 });
@@ -141,7 +152,7 @@ async function donoPeriodo(data, dias) {
     profissional: nome(profissionais, a.barbeiro_id)?.nome || '',
     barbeiro: nome(profissionais, a.barbeiro_id)?.nome || '',
     servico: nome(servicos, a.servico_id)?.nome || '' }));
-  return { negocio: b.nome, barbearia: b.nome, dono_nome: b.dono_nome, dono: { nome: b.dono_nome, negocio: b.nome }, tipo: b.tipo, rotulos: rotulos(b), tema: temaDe(b), data, agendamentos };
+  return { negocio: b.nome, barbearia: b.nome, slug: b.slug, dono_nome: b.dono_nome, dono: { nome: b.dono_nome, negocio: b.nome }, tipo: b.tipo, rotulos: rotulos(b), tema: temaDe(b), data, agendamentos, servicos, profissionais, horarios: horariosDe(b), dias_funcionamento: diasDe(b) };
 }
 const donoHoje = (data) => donoPeriodo(data, 1);
 // Semana da Agenda: 7 dias a partir da segunda-feira da semana de `data`.
@@ -164,12 +175,12 @@ async function donoSemana(data) {
 
 // ---------- WhatsApp (fluxo anterior, intacto) ----------
 async function sendWhats(to, text) {
-  if (!WA_TOKEN || !WA_PHONE_ID) { console.log('[sem token WhatsApp] enviaria para', to, ':', text); return; }
+  if (!WA_TOKEN || !WA_PHONE_ID) { logSeguro('whatsapp_sem_token'); return; }
   const r = await fetch(`https://graph.facebook.com/v21.0/${WA_PHONE_ID}/messages`, {
     method: 'POST', headers: { Authorization: `Bearer ${WA_TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body: text } })
   });
-  if (!r.ok) console.error('WhatsApp envio falhou', r.status, await r.text());
+  if (!r.ok) { await r.text().catch(()=> ''); logSeguro('whatsapp_envio_falhou', r.status); }
 }
 export function parseHorario(texto, agora = new Date()) {
   const m = texto.toLowerCase().match(/(\d{1,2}):(\d{2})/); if (!m) return null;
@@ -201,14 +212,14 @@ async function handleMessage(from, textoBruto) {
   if (conv.estado === 'inicio' || /agendar|oi|olá|ola/i.test(texto)) {
     const servicos = await servicosAtivos(b.id);
     await save('servico', { servicos: servicos.map(s => s.id) });
-    return reply('Oi! Qual serviço?\n' + servicos.map((s, i) => `${i + 1}. ${s.nome} — R$ ${(s.preco_centavos / 100).toFixed(2).replace('.', ',')}`).join('\n') + '\nOu manda "humano".');
+    return reply('Oi! Sou o robô de agendamento (atendimento automatizado; manda "humano" pra falar com o negócio). Seus dados servem só pra marcar o horário — privacidade em /privacidade do link de agendamento. Qual serviço?\n' + servicos.map((s, i) => `${i + 1}. ${s.nome} — R$ ${(s.preco_centavos / 100).toFixed(2).replace('.', ',')}`).join('\n') + '\nOu manda "humano".');
   }
   if (conv.estado === 'servico') {
     const servicos = await servicosAtivos(b.id);
     const s = servicos[parseInt(texto, 10) - 1] || servicos.find(x => texto.toLowerCase().includes(x.nome.toLowerCase()));
     if (!s) return reply('Não achei esse serviço. Manda o número da lista.');
     const barbeiros = await barbeirosAtivos(b.id);
-    if (barbeiros.length === 1) { await save('horario', { servico_id: s.id, barbeiro_id: barbeiros[0].id }); return reply(`Fechado: ${s.nome}. Qual dia e horário? Ex.: amanhã 10:20. Horários: ${HORARIOS.join(', ')}`); }
+    if (barbeiros.length === 1) { await save('horario', { servico_id: s.id, barbeiro_id: barbeiros[0].id }); return reply(`Fechado: ${s.nome}. Qual dia e horário? Ex.: amanhã 10:20. Horários: ${horariosDe(b).join(', ')}`); }
     await save('barbeiro', { servico_id: s.id, barbeiros: barbeiros.map(x => x.id) });
     return reply('Com quem?\n0. Primeiro livre\n' + barbeiros.map((x, i) => `${i + 1}. ${x.nome}`).join('\n'));
   }
@@ -218,7 +229,7 @@ async function handleMessage(from, textoBruto) {
     const escolhido = n === 0 ? null : barbeiros[n - 1];
     if (n !== 0 && !escolhido) return reply('Manda 0 para primeiro livre ou o número do profissional.');
     await save('horario', { ...ctx, barbeiro_id: escolhido?.id || null, primeiro_livre: n === 0 });
-    return reply(`Qual dia e horário? Ex.: amanhã 10:20. Horários: ${HORARIOS.join(', ')}`);
+    return reply(`Qual dia e horário? Ex.: amanhã 10:20. Horários: ${horariosDe(b).join(', ')}`);
   }
   if (conv.estado === 'horario') {
     const inicio = parseHorario(texto);
@@ -252,17 +263,146 @@ async function handleMessage(from, textoBruto) {
   return reply('Manda "agendar" para marcar ou "humano" para falar com o negócio.');
 }
 
+// Exclusão de dados (LGPD): cliente prova posse com telefone + código do
+// agendamento (UUID entregue na confirmação). Apaga o agendamento e, se não
+// restar outro, anonimiza o cadastro e apaga a conversa.
+async function excluirDadosCliente(body) {
+  const telefone = normalizaTelefone(body?.telefone);
+  const agId = String(body?.agendamento_id || '');
+  if (!telefone || !/^[\w-]{8,64}$/.test(agId)) throw Object.assign(new Error('Telefone ou código do agendamento inválido'), { status: 400 });
+  const b = await negocio();
+  const [cliente] = await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${telefone}&select=id`);
+  if (!cliente) throw Object.assign(new Error('Não encontrado'), { status: 404 });
+  const [ag] = await db(`agendamentos?id=eq.${q(agId)}&barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}&select=id`);
+  if (!ag) throw Object.assign(new Error('Não encontrado'), { status: 404 });
+  await db(`agendamentos?id=eq.${q(agId)}&barbearia_id=eq.${b.id}`, { method: 'DELETE' });
+  const restantes = await db(`agendamentos?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}&select=id&limit=1`);
+  let anonimizado = false;
+  if (!restantes.length) {
+    await db(`conversas?barbearia_id=eq.${b.id}&whatsapp=eq.${telefone}`, { method: 'DELETE' });
+    await db(`clientes?id=eq.${cliente.id}&barbearia_id=eq.${b.id}`, { method: 'PATCH',
+      body: JSON.stringify({ nome: 'Cliente excluído', whatsapp: 'excluido-' + cliente.id }) });
+    anonimizado = true;
+  }
+  return { ok: true, agendamento_excluido: true, cadastro_anonimizado: anonimizado };
+}
+// Dono executa pedido de exclusão recebido por qualquer canal.
+async function donoExcluirCliente(clienteId) {
+  const b = await negocio();
+  const [cliente] = await db(`clientes?id=eq.${q(clienteId)}&barbearia_id=eq.${b.id}&select=id,whatsapp`);
+  if (!cliente) throw Object.assign(new Error('Cliente não encontrado'), { status: 404 });
+  await db(`agendamentos?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}`, { method: 'DELETE' });
+  await db(`conversas?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}`, { method: 'DELETE' });
+  await db(`clientes?id=eq.${cliente.id}&barbearia_id=eq.${b.id}`, { method: 'DELETE' });
+  return { ok: true, cliente_excluido: true };
+}
+
+// Cliente cancela com telefone + codigo (8 primeiros do id ou id inteiro).
+async function cancelarCliente(body){
+  const telefone=normalizaTelefone(body?.telefone), codigo=String(body?.codigo||'').trim().toLowerCase();
+  if(!telefone||codigo.length<8) throw Object.assign(new Error('Telefone ou código inválido'),{status:400});
+  const b=await negocio(body?.negocio_slug);
+  const [cliente]=await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${telefone}&select=id`);
+  if(!cliente) throw Object.assign(new Error('Não encontrado'),{status:404});
+  const ags=await db(`agendamentos?barbearia_id=eq.${b.id}&cliente_id=eq.${cliente.id}&status=in.(pendente,confirmado)&select=id,inicio`);
+  const ag=ags.find(a=>a.id.toLowerCase().startsWith(codigo));
+  if(!ag) throw Object.assign(new Error('Não encontrado'),{status:404});
+  if(new Date(ag.inicio)<=new Date()) throw Object.assign(new Error('Esse horário já passou'),{status:400});
+  await db(`agendamentos?id=eq.${ag.id}&barbearia_id=eq.${b.id}`,{method:'PATCH',body:JSON.stringify({status:'cancelado'})});
+  return {ok:true,cancelado:true};
+}
+// Dono marca na mao (encaixe, telefone, balcao) ou bloqueia horario.
+async function donoManual(body){
+  const b=await negocio();
+  const nome=String(body?.nome||'').trim().slice(0,80);
+  const telefone=normalizaTelefone(body?.telefone)||'balcao-'+Date.now();
+  const inicio=new Date(body?.inicio||'');
+  if(nome.length<2||Number.isNaN(inicio)) throw Object.assign(new Error('Nome ou horário inválido'),{status:400});
+  const [servicos,profs]=await Promise.all([servicosAtivos(b.id),profissionaisAtivos(b.id)]);
+  const servico=servicos.find(x=>x.id===body?.servico_id)||servicos[0];
+  const prof=profs.find(x=>x.id===body?.profissional_id)||profs[0];
+  if(!servico||!prof) throw Object.assign(new Error('Cadastra serviço e profissional nos Ajustes primeiro'),{status:400});
+  let [cliente]=await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${q(telefone)}&select=id`);
+  if(!cliente)[cliente]=await db('clientes',{method:'POST',body:JSON.stringify({barbearia_id:b.id,nome,whatsapp:telefone})});
+  const fim=new Date(inicio.getTime()+(body?.duracao_min||servico.duracao_min)*60000);
+  try{const [ag]=await db('agendamentos',{method:'POST',body:JSON.stringify({barbearia_id:b.id,barbeiro_id:prof.id,servico_id:servico.id,cliente_id:cliente.id,inicio:inicio.toISOString(),fim:fim.toISOString(),status:'confirmado',preco_centavos:body?.bloqueio?0:servico.preco_centavos,observacao:body?.bloqueio?'Horário bloqueado pelo dono':''})});
+  return {ok:true,id:ag.id}}catch(e){if(ehConflito(e))throw Object.assign(new Error('Horário ocupado'),{status:409});throw e}
+}
+// Ajustes do dono: nome, dono, tipo, horarios, dias, servicos, profissionais.
+async function donoConfig(body){
+  const b=await negocio(); const patch={};
+  if(body?.negocio!==undefined){const n=String(body.negocio).trim().slice(0,80);if(n.length<2)throw Object.assign(new Error('Nome do negócio inválido'),{status:400});patch.nome=n}
+  if(body?.dono_nome!==undefined)patch.dono_nome=String(body.dono_nome).trim().slice(0,80);
+  if(body?.tipo!==undefined){if(!MODELOS[body.tipo])throw Object.assign(new Error('Tipo inválido'),{status:400});patch.tipo=body.tipo}
+  if(body?.horarios!==undefined){if(!Array.isArray(body.horarios)||!body.horarios.length||!body.horarios.every(x=>/^\d{2}:\d{2}$/.test(x)))throw Object.assign(new Error('Horários inválidos'),{status:400});patch.horarios=body.horarios}
+  if(body?.dias_funcionamento!==undefined){if(!Array.isArray(body.dias_funcionamento)||!body.dias_funcionamento.every(x=>x>=0&&x<=6))throw Object.assign(new Error('Dias inválidos'),{status:400});patch.dias_funcionamento=body.dias_funcionamento}
+  if(Object.keys(patch).length){try{await db(`barbearias?id=eq.${b.id}`,{method:'PATCH',body:JSON.stringify(patch)})}
+    catch(e){if(e.status!==400)throw e;const {horarios,dias_funcionamento,...resto}=patch;
+      if(Object.keys(resto).length)await db(`barbearias?id=eq.${b.id}`,{method:'PATCH',body:JSON.stringify(resto)});
+      return {ok:true,migracao_pendente:true,aviso:'Roda a migração nova no Supabase pra salvar horários/dias.'}}}
+  return {ok:true};
+}
+async function donoServico(body){
+  const b=await negocio();const nome=String(body?.nome||'').trim().slice(0,80);
+  const preco=Math.round(Number(body?.preco_centavos)),dur=Math.round(Number(body?.duracao_min)||40);
+  if(nome.length<2||!(preco>=0)||dur<5||dur>480)throw Object.assign(new Error('Serviço inválido'),{status:400});
+  if(body?.id){await db(`servicos?id=eq.${q(body.id)}&barbearia_id=eq.${b.id}`,{method:'PATCH',body:JSON.stringify({nome,preco_centavos:preco,duracao_min:dur,ativo:body.ativo!==false})});return{ok:true}}
+  const [row]=await db('servicos',{method:'POST',body:JSON.stringify({barbearia_id:b.id,nome,preco_centavos:preco,duracao_min:dur})});return{ok:true,id:row.id};
+}
+async function donoProfissional(body){
+  const b=await negocio();const nome=String(body?.nome||'').trim().slice(0,80);
+  if(nome.length<2)throw Object.assign(new Error('Nome inválido'),{status:400});
+  if(body?.id){await db(`barbeiros?id=eq.${q(body.id)}&barbearia_id=eq.${b.id}`,{method:'PATCH',body:JSON.stringify({nome,ativo:body.ativo!==false})});return{ok:true}}
+  const [row]=await db('barbeiros',{method:'POST',body:JSON.stringify({barbearia_id:b.id,nome})});return{ok:true,id:row.id};
+}
+// Backup do dono: tudo do negocio em JSON (guardar fora do servidor).
+async function donoBackup(){
+  const b=await negocio();
+  const [servicos,profissionais,clientes,agendamentos]=await Promise.all([
+    db(`servicos?barbearia_id=eq.${b.id}&select=*`),db(`barbeiros?barbearia_id=eq.${b.id}&select=*`),
+    db(`clientes?barbearia_id=eq.${b.id}&select=id,nome,whatsapp,criado_em`),
+    db(`agendamentos?barbearia_id=eq.${b.id}&select=*&order=inicio`)]);
+  return {gerado_em:new Date().toISOString(),negocio:{nome:b.nome,slug:b.slug,tipo:b.tipo,dono_nome:b.dono_nome,horarios:horariosDe(b),dias_funcionamento:diasDe(b)},servicos,profissionais,clientes,agendamentos};
+}
+// Log sem dado sensível: só evento + código, nunca telefone/nome/mensagem/token.
+export function logSeguro(evento, codigo = '') {
+  const limpo = String(evento).replace(/[^a-z0-9_]/gi, '_').slice(0, 60);
+  console.error(JSON.stringify({ evento: limpo, codigo: String(codigo).replace(/[^0-9]/g, '').slice(0, 6), em: new Date().toISOString() }));
+}
 // ---------- HTTP ----------
 const hits = new Map();
-function rateLimit(req, limite) {
-  const ip = req.headers['x-forwarded-for']?.split(',')[0] || req.socket.remoteAddress || '?';
-  const agora = Date.now(), janela = (hits.get(ip) || []).filter(t => agora - t < 60000);
-  janela.push(agora); hits.set(ip, janela);
+const ipDe = (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?';
+function rateLimit(req, limite, balde = 'geral', janelaMs = 60000) {
+  const chave = balde + ':' + ipDe(req);
+  const agora = Date.now();
+  const janela = (hits.get(chave) || []).filter(t => agora - t < janelaMs);
+  janela.push(agora); hits.set(chave, janela);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some(t => agora - t < janelaMs)) hits.delete(k);
   return janela.length <= limite;
 }
+// Trava de força bruta na senha do dono: 5 falhas = 15 min bloqueado por IP.
+const falhasDono = new Map();
+function donoBloqueado(req) {
+  const f = falhasDono.get(ipDe(req));
+  return !!f && f.n >= 5 && Date.now() - f.ultima < 15 * 60000;
+}
+function registrarFalhaDono(req) {
+  const ip = ipDe(req), f = falhasDono.get(ip) || { n: 0, ultima: 0 };
+  if (Date.now() - f.ultima > 15 * 60000) f.n = 0;
+  f.n++; f.ultima = Date.now(); falhasDono.set(ip, f);
+}
+function cabecalhosSeguranca(req, res) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (String(req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https')
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+}
 function json(res, status, obj) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff' });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(obj));
 }
 function lerBody(req) {
@@ -273,26 +413,29 @@ function lerBody(req) {
     req.on('error', reject);
   });
 }
-function donoAutorizado(req) {
+async function donoAutorizado(req) {
+  const recebido = String(req.headers['x-dono-token'] || '');
+  if (!recebido) return false;
+  try{const b=await negocio();if(b.dono_token_hash){const h=crypto.createHash('sha256').update(recebido).digest('hex');
+    const a=Buffer.from(h),c=Buffer.from(String(b.dono_token_hash).toLowerCase());
+    return a.length===c.length&&crypto.timingSafeEqual(a,c)}
+    if(slugAtual&&NEGOCIO_SLUG&&slugAtual!==NEGOCIO_SLUG)return false; // outro negocio sem senha propria nao usa a do env
+  }catch{return false}
+  if (DONO_TOKEN_HASH) {
+    const hash = crypto.createHash('sha256').update(recebido).digest('hex');
+    const a = Buffer.from(hash), b = Buffer.from(DONO_TOKEN_HASH);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
   if (!DONO_TOKEN) return false;
-  const recebido = Buffer.from(String(req.headers['x-dono-token'] || ''));
-  const esperado = Buffer.from(DONO_TOKEN);
-  return recebido.length === esperado.length && crypto.timingSafeEqual(recebido, esperado);
+  const a = Buffer.from(recebido), b = Buffer.from(DONO_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-const TIPOS={'.webmanifest':'application/manifest+json; charset=utf-8','.js':'text/javascript; charset=utf-8','.png':'image/png'};
-function servirArquivo(res, arquivo) {
-  const alvo = path.join(PUBLIC_DIR, arquivo);
-  if (!alvo.startsWith(PUBLIC_DIR) || !fs.existsSync(alvo)) { res.writeHead(404); return res.end('not found'); }
-  res.writeHead(200, { 'Content-Type': TIPOS[path.extname(arquivo)] || 'application/octet-stream',
-    'Cache-Control': arquivo === 'sw.js' ? 'no-cache' : 'public, max-age=86400',
-    'X-Content-Type-Options': 'nosniff' });
-  res.end(fs.readFileSync(alvo));
-}
+const donoConfigurado = () => true; // senha pode estar na linha do negocio
 function servirPagina(res, arquivo) {
   const alvo = path.join(PUBLIC_DIR, arquivo);
   if (!alvo.startsWith(PUBLIC_DIR) || !fs.existsSync(alvo)) { res.writeHead(404); return res.end('not found'); }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache',
-    'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://bot-santana-2y9i.onrender.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" });
   res.end(fs.readFileSync(alvo));
 }
 const dataValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !Number.isNaN(new Date(`${d}T12:00:00-03:00`));
@@ -300,26 +443,44 @@ const dataValida = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !Number.isNaN(n
 export function criarServidor() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
+    slugAtual = url.searchParams.get('n') || String(req.headers['x-negocio']||'') || '';
+    cabecalhosSeguranca(req, res);
     try {
-      if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/agendar')) return servirPagina(res, 'agendar.html');
-      if (req.method === 'GET' && url.pathname === '/dono') return servirPagina(res, 'dono.html');
-      if (req.method === 'GET' && (url.pathname === '/app' || url.pathname === '/marca-ai')) return servirPagina(res, 'app.html');
-      if (req.method === 'GET' && ['/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png'].includes(url.pathname)) return servirArquivo(res, url.pathname.slice(1));
+      if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/' || url.pathname === '/agendar')) return servirPagina(res, 'agendar.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/dono') return servirPagina(res, 'dono.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && (url.pathname === '/app' || url.pathname === '/marca-ai')) return servirPagina(res, 'app.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/privacidade') return servirPagina(res, 'privacidade.html');
+      if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/termos') return servirPagina(res, 'termos.html');
+      if ((req.method==='GET'||req.method==='HEAD') && ['/manifest.webmanifest','/sw.js','/icon-192.png','/icon-512.png'].includes(url.pathname)) {
+        const arq=url.pathname.slice(1),alvo=path.join(PUBLIC_DIR,arq);
+        if(!fs.existsSync(alvo)){res.writeHead(404);return res.end('not found')}
+        res.writeHead(200,{'Content-Type':arq.endsWith('.png')?'image/png':arq.endsWith('.js')?'text/javascript; charset=utf-8':'application/manifest+json; charset=utf-8','Cache-Control':arq==='sw.js'?'no-cache':'public, max-age=86400'});
+        return res.end(fs.readFileSync(alvo));}
       if (req.method === 'GET' && url.pathname === '/health') { res.writeHead(200); return res.end('ok'); }
 
       if (url.pathname.startsWith('/api/')) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dono-token');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, OPTIONS');
+        // CORS: público só leitura/agendar; painel do dono só origens liberadas
+        // (mesma origem não precisa de CORS; APK usa ponte nativa).
+        const origem = String(req.headers.origin || '');
+        const ehDono = url.pathname.startsWith('/api/dono/');
+        if (origem && (!ehDono || CORS_ORIGINS.includes(origem))) {
+          res.setHeader('Access-Control-Allow-Origin', ehDono ? origem : '*');
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-dono-token, x-negocio');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+        }
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
-        if (!rateLimit(req, req.method === 'POST' ? 15 : 90)) return json(res, 429, { erro: 'Calma aí, tenta de novo em 1 minuto.' });
+        const balde = url.pathname === '/api/agendar' ? ['agendar', 10]
+          : url.pathname === '/api/privacidade/excluir' ? ['excluir', 5]
+          : ehDono ? ['dono', 60] : ['api', req.method === 'POST' ? 15 : 90];
+        if (!rateLimit(req, balde[1], balde[0])) return json(res, 429, { erro: 'Calma aí, tenta de novo em 1 minuto.' });
 
         if (req.method === 'GET' && url.pathname === '/api/config') {
           const b = await negocio();
           const [servicos, profissionais] = await Promise.all([servicosAtivos(b.id), profissionaisAtivos(b.id)]);
           return json(res, 200, { negocio: b.nome, barbearia: b.nome, dono_nome: b.dono_nome, dono: { nome: b.dono_nome, negocio: b.nome }, tipo: b.tipo,
             modelo: b.modelo.rotulo, rotulos: rotulos(b), tema: temaDe(b), servicos,
-            profissionais, barbeiros: profissionais,
+            profissionais, barbeiros: profissionais, slug: b.slug, horarios: horariosDe(b), dias_funcionamento: diasDe(b),
             modelos_disponiveis: Object.values(MODELOS).map(m => ({ tipo: m.tipo, rotulo: m.rotulo, sigla: m.sigla, icone_svg: m.icone_svg })) });
         }
         if (req.method === 'GET' && url.pathname === '/api/horarios') {
@@ -333,9 +494,23 @@ export function criarServidor() {
         if (req.method === 'POST' && url.pathname === '/api/agendar') {
           return json(res, 201, { ok: true, agendamento: await agendarWeb(await lerBody(req)) });
         }
+        if (req.method === 'POST' && url.pathname === '/api/cancelar') {
+          return json(res, 200, await cancelarCliente(await lerBody(req)));
+        }
+        if (req.method === 'POST' && url.pathname === '/api/privacidade/excluir') {
+          return json(res, 200, await excluirDadosCliente(await lerBody(req)));
+        }
         if (url.pathname.startsWith('/api/dono/')) {
-          if (!DONO_TOKEN) return json(res, 503, { erro: 'DONO_ACCESS_TOKEN não configurado no servidor' });
-          if (!donoAutorizado(req)) return json(res, 401, { erro: 'Senha do dono inválida' });
+          if (!donoConfigurado()) return json(res, 503, { erro: 'Senha do dono não configurada no servidor' });
+          if (donoBloqueado(req)) return json(res, 429, { erro: 'Muitas tentativas. Espera 15 minutos.' });
+          if (!(await donoAutorizado(req))) { registrarFalhaDono(req); return json(res, 401, { erro: 'Senha do dono inválida' }); }
+          if (req.method === 'GET' && url.pathname === '/api/dono/backup') return json(res, 200, await donoBackup());
+          if (req.method === 'POST' && url.pathname === '/api/dono/manual') return json(res, 201, await donoManual(await lerBody(req)));
+          if (req.method === 'PATCH' && url.pathname === '/api/dono/config') return json(res, 200, await donoConfig(await lerBody(req)));
+          if (req.method === 'POST' && url.pathname === '/api/dono/servicos') return json(res, 200, await donoServico(await lerBody(req)));
+          if (req.method === 'POST' && url.pathname === '/api/dono/profissionais') return json(res, 200, await donoProfissional(await lerBody(req)));
+          const mc = url.pathname.match(/^\/api\/dono\/clientes\/([\w-]+)$/);
+          if (req.method === 'DELETE' && mc) return json(res, 200, await donoExcluirCliente(mc[1]));
           if (req.method === 'GET' && (url.pathname === '/api/dono/hoje' || url.pathname === '/api/dono/semana')) {
             const data = url.searchParams.get('data') || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Fortaleza' });
             if (!dataValida(data)) return json(res, 400, { erro: 'Data inválida' });
@@ -381,10 +556,16 @@ export function criarServidor() {
         res.writeHead(403); return res.end('verify token inválido');
       }
       if (req.method === 'POST' && url.pathname === '/webhook') {
-        let raw = ''; req.on('data', c => raw += c); req.on('end', async () => {
+        if ((WA_TOKEN || WA_PHONE_ID) && !APP_SECRET) { res.writeHead(503); return res.end('webhook não configurado'); }
+        if (!rateLimit(req, 120, 'webhook')) { res.writeHead(429); return res.end('calma'); }
+        let raw = '', tamanho = 0;
+        req.on('data', c => { tamanho += c.length; if (tamanho <= 262144) raw += c; });
+        req.on('end', async () => {
+          if (tamanho > 262144) { res.writeHead(413); return res.end('body grande demais'); }
           if (APP_SECRET) {
-            const sig = 'sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex');
-            if (sig !== req.headers['x-hub-signature-256']) { res.writeHead(403); return res.end('assinatura inválida'); }
+            const sig = Buffer.from('sha256=' + crypto.createHmac('sha256', APP_SECRET).update(raw).digest('hex'));
+            const recebida = Buffer.from(String(req.headers['x-hub-signature-256'] || ''));
+            if (sig.length !== recebida.length || !crypto.timingSafeEqual(sig, recebida)) { res.writeHead(403); return res.end('assinatura inválida'); }
           }
           res.writeHead(200); res.end('ok');
           try {
@@ -392,13 +573,13 @@ export function criarServidor() {
             for (const entry of body.entry || []) for (const ch of entry.changes || [])
               for (const msg of ch.value?.messages || [])
                 if (msg.type === 'text') await handleMessage(msg.from, msg.text.body);
-          } catch (e) { console.error(e); }
+          } catch (e) { logSeguro('webhook_erro', e.status || 500); }
         });
         return;
       }
       res.writeHead(404); res.end('not found');
     } catch (e) {
-      console.error(e.message);
+      logSeguro('erro_servidor', e.status || 500);
       if (!res.headersSent) json(res, e.status && e.status < 500 ? e.status : 500,
         { erro: e.status && e.status < 500 ? e.message : 'Erro no servidor, tenta de novo.' });
     }
