@@ -90,7 +90,7 @@ function telaTipo(){const tipos=[['barbearia','Barbearia','Corte, barba e horár
 function escolherTipo(t){tipoDemo=t;demoAgs=null;aplicarTema(TEMAS_DEMO[t]);telaLogin()}
 function telaLogin(){const t=TEMAS_DEMO[tipoDemo]; if(t)aplicarTema(t);
  $('negocio').textContent=DEMO?(NOMES_DEMO[tipoDemo]||'Agenda do Dono'):'Agenda do Dono';
- $('donoNome').textContent=DEMO?'com Dono Exemplo':'';
+ $('donoNome').textContent=DEMO?'':'';
  $('titulo').textContent='Entrar';$('resumoTopo').textContent=DEMO?'Demonstração: qualquer senha entra.':'Senha do dono, só neste aparelho.';
  $('conteudo').innerHTML=`<label for="senha">Senha do dono</label><input id="senha" type="password" enterkeyhint="go" autocomplete="current-password" placeholder="Sua senha">
  <button class="btn" id="btnEntrar" onclick="entrar()">Entrar</button><p class="erro" id="erro" role="alert"></p>`;
@@ -153,7 +153,7 @@ function render(){const dia=ativos(HOJE.agendamentos),previsto=dia.reduce((s,a)=
      `<button class="btn2" onclick="mudar('${a.id}',{forma_pagamento:'${v}',status:'atendido'},this,{texto:'Pagamento registrado',patch:{forma_pagamento:null,status:'confirmado'}})">${n}</button>`).join('')}</div>`)).join('');}
  $('conteudo').innerHTML=h; if(primeira){$('conteudo').scrollTop=0;primeira=false}}
 // Demonstração clicável: mesmo desenho do app real, dados próprios de cada ramo.
-const NOMES_DEMO={barbearia:'Barbearia do Zé',salao:'Studio Carla',estetica:'Espaço Júlia',clinica:'Clínica Vida',oficina:'Oficina do Carlos',outro:'Agenda Exemplo'};
+const NOMES_DEMO={barbearia:'Marca Aí',salao:'Marca Aí',estetica:'Marca Aí',clinica:'Marca Aí',oficina:'Marca Aí',outro:'Marca Aí'};
 const TEMAS_DEMO={
  barbearia:{tipo:'barbearia',sigla:'BB',padrao:'listra',forma:{raio:'6px',fonte:'Georgia,serif'},cores:{fundo:'#0b0d12',superficie:'#171a21',destaque:'#d9a441',destaque_escuro:'#7a5514',texto:'#f5f1e8',suave:'#cfc7b8',cabecalho:'#2a1c0d'},campos:[{chave:'estilo',rotulo:'Estilo'}],linguagem:{atendido:'Corte feito',nao_veio:'Não veio',dia:'clientes do dia'}},
  salao:{tipo:'salao',sigla:'SL',padrao:'arco',forma:{raio:'18px',fonte:'Georgia,serif'},cores:{fundo:'#faf6f1',superficie:'#ffffff',destaque:'#8a4b63',destaque_escuro:'#5f3043',texto:'#2b1a22',suave:'#6f5a63',cabecalho:'#f3e7ec'},campos:[{chave:'quimica_anterior',rotulo:'Química anterior'}],linguagem:{atendido:'Atendimento feito',nao_veio:'Não veio',dia:'clientes do dia'}},
@@ -162,11 +162,11 @@ const TEMAS_DEMO={
  oficina:{tipo:'oficina',sigla:'OF',padrao:'diagonal',forma:{raio:'4px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0c0e11',superficie:'#181c21',destaque:'#e8a33d',destaque_escuro:'#7a5514',texto:'#f2f0ea',suave:'#c9c4b8',cabecalho:'#1d2126'},campos:[{chave:'veiculo',rotulo:'Carro'},{chave:'placa',rotulo:'Placa'}],linguagem:{atendido:'Serviço pronto',nao_veio:'Não trouxe o carro',dia:'carros do dia'}},
  outro:{tipo:'outro',sigla:'AG',padrao:'ponto',forma:{raio:'12px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0d0f12',superficie:'#191d23',destaque:'#9db8d2',destaque_escuro:'#44586e',texto:'#f0f3f6',suave:'#c3ccd6',cabecalho:'#1a212b'},campos:[{chave:'observacao',rotulo:'Observação'}],linguagem:{atendido:'Atendimento feito',nao_veio:'Não veio',dia:'clientes do dia'}}};
 const DADOS_DEMO={
- barbearia:[['Corte degradê','João','Zé',4000,{estilo:'degradê médio'}],['Barba','Pedro','Rafa',2500,{}],['Corte + barba','Lucas','Zé',5500,{estilo:'social'}]],
- salao:[['Escova','Maria','Carla',5000,{quimica_anterior:'progressiva há 4 meses'}],['Manicure','Ana','Bia',3500,{}],['Coloração','Fernanda','Carla',18000,{quimica_anterior:'tintura escura'}]],
- estetica:[['Limpeza de pele','Beltrana','Júlia',12000,{regiao:'rosto'}],['Drenagem linfática','Camila','Júlia',12000,{regiao:'pernas'}],['Design de sobrancelha','Paula','Rita',4000,{}]],
- clinica:[['Consulta','Cicrano','Dra. Ana',20000,{convenio:'particular',sala:'2'}],['Retorno','Maria','Dr. Paulo',10000,{convenio:'plano',sala:'1'}],['Exame','José','Equipe',18000,{convenio:'plano',sala:'coleta'}]],
- oficina:[['Troca de óleo','Fulano','Carlos',18000,{veiculo:'Gol 2019',placa:'ABC1D23'}],['Freios','Roberto','Marcos',28000,{veiculo:'Onix 2021',placa:'XYZ9K87'}],['Diagnóstico','Sandra','Carlos',12000,{veiculo:'HB20 2020',placa:'MNO4P56'}]],
+ barbearia:[],
+ salao:[],
+ estetica:[],
+ clinica:[],
+ oficina:[],
  outro:[['Atendimento','Cliente Um','Profissional',10000,{}],['Sessão','Cliente Dois','Profissional',12000,{}],['Retorno','Cliente Três','Profissional',6000,{}]]};
 let demoAgs=null;
 function demoDados(){const base=hojeISO(),seg=new Date();seg.setDate(seg.getDate()-((seg.getDay()+6)%7));
@@ -180,7 +180,7 @@ async function demoApi(path,opts={}){if(!demoAgs)demoDados();
   const dias=Array.from({length:7},(_,i)=>{const d=new Date(seg.getTime()+i*864e5).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
    return {data:d,agendamentos:demoAgs.filter(a=>new Date(a.inicio).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'})===d)}});
   return {negocio:NOMES_DEMO[tipoDemo],agendamentos:demoAgs,dias}}
- if(path.includes('/hoje'))return {negocio:NOMES_DEMO[tipoDemo],dono_nome:'Dono Exemplo',tema:TEMAS_DEMO[tipoDemo],
+ if(path.includes('/hoje'))return {negocio:NOMES_DEMO[tipoDemo],dono_nome:'',tema:TEMAS_DEMO[tipoDemo],
   agendamentos:demoAgs.filter(a=>new Date(a.inicio).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'})===hojeISO())};
  const id=path.split('/').pop();Object.assign(demoAgs.find(a=>a.id===id),JSON.parse(opts.body||'{}'));return {ok:true}}
 if(DEMO&&!tipoDemo)telaTipo();else if(DEMO)telaLogin();

@@ -279,13 +279,14 @@ function apiReq(metodo,caminho,corpo){
         status>=200&&status<300?resolve(j):reject(Object.assign(new Error(j.erro||('Erro '+status)),{status}))};
       AndroidAPI.request(id,metodo,caminho,corpo?JSON.stringify(corpo):'',TOKEN);
     } else {
-      fetch(BASE_API+caminho,{method:metodo,headers:{'Content-Type':'application/json','x-dono-token':TOKEN},
+      fetch(BASE_API+caminho,{method:metodo,headers:{'Content-Type':'application/json','x-dono-token':TOKEN,'x-negocio':SLUG},
         body:corpo?JSON.stringify(corpo):undefined})
         .then(async r=>{const j=await r.json().catch(()=>({}));
           r.ok?resolve(j):reject(Object.assign(new Error(j.erro||('Erro '+r.status)),{status:r.status}))})
         .catch(e=>reject(Object.assign(new Error('Sem conexão com o servidor. Confere a internet.'),{status:0})));
     }});
 }
+const SLUG=new URLSearchParams(location.search).get('n')||localStorage.getItem('marcaai_slug')||'';if(SLUG)localStorage.setItem('marcaai_slug',SLUG);
 const hojeISO=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
 const horaDe=iso=>new Date(iso).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza',hour:'2-digit',minute:'2-digit'});
 const dataDe=iso=>new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
@@ -298,10 +299,10 @@ async function carregarReal(){
   NEGOCIO_REAL=j.negocio||j.barbearia||'';
   if(j.dono_nome) RAMOS[tipo].dono=j.dono_nome;
   if(NEGOCIO_REAL) RAMOS[tipo].nome=NEGOCIO_REAL;
-  SEMANA=(j.agendamentos||[]).map(mapAg);
+  SEMANA=(j.agendamentos||[]).map(mapAg);SERVICOS_REAIS=j.servicos||[];PROFS_REAIS=j.profissionais||[];HORARIOS_REAIS=j.horarios||[];DIAS_REAIS=j.dias_funcionamento||DIAS_REAIS;if(SERVICOS_REAIS.length)RAMOS[tipo].servicos=SERVICOS_REAIS.map(s=>s.nome);
   ags=SEMANA.filter(a=>a.data===hojeISO());
   tema(tipo);
-  if(tipo==='clinica'&&especialidade)$('donoNome').textContent=especialidade+' · com '+RAMOS[tipo].dono;
+  if(tipo==='clinica'&&especialidade)$('donoNome').textContent=especialidade+(RAMOS[tipo].dono?' · com '+RAMOS[tipo].dono:'');
 }
 let ultimoBotao=null;
 addEventListener('pointerdown',e=>{const b=e.target.closest('button');if(b)b.classList.add('tocado')},true);
@@ -324,32 +325,27 @@ clinica:`<svg viewBox="0 0 24 24" fill="none" stroke="#0d2b27" stroke-width="1.9
 oficina:`<svg viewBox="0 0 24 24" fill="none" stroke="#17120a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16l1.6-5A2 2 0 0 1 7.5 9.5h6L17 13h2.5A1.5 1.5 0 0 1 21 14.5V16"/><path d="M3 16h18v3h-2.2M3 19h2.2"/><circle cx="7.5" cy="19" r="1.8"/><circle cx="16.5" cy="19" r="1.8"/></svg>`,
 };
 const RAMOS={
-barbearia:{nome:'Marca Aí',dono:'Zé',sigla:'BB',desc:'Corte, barba e horário do cliente',campo:'Estilo / cadeira',feito:'Corte feito',faltou:'Não veio',dia:'clientes do dia',
+barbearia:{nome:'Marca Aí',dono:'',sigla:'BB',desc:'Corte, barba e horário do cliente',campo:'Estilo / cadeira',feito:'Corte feito',faltou:'Não veio',dia:'clientes do dia',
  cores:['#0b0d12','#171a21','#d9a441','#f0c56a','#7a5514','#f5f1e8','#cfc7b8','#2a1c0d','Georgia,serif'],
- servicos:['Corte','Corte degradê','Corte infantil','Barba','Corte + barba','Sobrancelha','Pigmentação','Platinado','Luzes','Relaxamento','Hidratação capilar','Progressiva masculina','Pezinho / acabamento','Barboterapia'],
- dados:[['09:00','Corte degradê','João','Zé',4000,'Estilo: degradê médio'],['10:30','Barba','Pedro','Rafa',2500,''],['14:00','Corte + barba','Lucas','Zé',5500,'Estilo: social']]},
-salao:{nome:'Studio Carla',dono:'Carla',sigla:'SL',desc:'Cabelo, unhas e química anterior',campo:'Química anterior',feito:'Atendimento feito',faltou:'Não veio',dia:'clientes do dia',
+ servicos:['Corte','Corte degradê','Corte infantil','Barba','Corte + barba','Sobrancelha','Pigmentação','Platinado','Luzes','Relaxamento','Hidratação capilar','Progressiva masculina','Pezinho / acabamento','Barboterapia'],},
+salao:{nome:'Marca Aí',dono:'',sigla:'SL',desc:'Cabelo, unhas e química anterior',campo:'Química anterior',feito:'Atendimento feito',faltou:'Não veio',dia:'clientes do dia',
  cores:['#241019','#3a1e2b','#c98aa3','#e7b7c8','#6e3550','#faf0f3','#d8bcc6','#3d2130','Georgia,serif'],
- servicos:['Corte feminino','Corte masculino','Corte infantil','Escova','Coloração','Mechas / luzes','Progressiva','Botox capilar','Hidratação','Reconstrução','Penteado','Maquiagem','Manicure','Pedicure','Alongamento de unhas','Design de sobrancelha'],
- dados:[['09:00','Escova','Maria','Carla',5000,'Química anterior: progressiva há 4 meses'],['10:30','Manicure','Ana','Bia',3500,''],['14:00','Coloração','Fernanda','Carla',18000,'Química anterior: tintura escura']]},
-estetica:{nome:'Espaço Júlia',dono:'Júlia',sigla:'ES',desc:'Procedimento, região e cuidado',campo:'Região / cuidado',feito:'Procedimento feito',faltou:'Não veio',dia:'clientes do dia',
+ servicos:['Corte feminino','Corte masculino','Corte infantil','Escova','Coloração','Mechas / luzes','Progressiva','Botox capilar','Hidratação','Reconstrução','Penteado','Maquiagem','Manicure','Pedicure','Alongamento de unhas','Design de sobrancelha'],},
+estetica:{nome:'Marca Aí',dono:'',sigla:'ES',desc:'Procedimento, região e cuidado',campo:'Região / cuidado',feito:'Procedimento feito',faltou:'Não veio',dia:'clientes do dia',
  cores:['#221610','#332016','#d99a6c','#efc39c','#7c4a26','#f8ecdd','#dcc3a8','#3a2417','Georgia,serif'],
- servicos:['Limpeza de pele','Peeling','Microagulhamento','Massagem relaxante','Drenagem linfática','Massagem modeladora','Depilação perna','Depilação axila','Depilação virilha','Design de sobrancelha','Henna sobrancelha','Extensão de cílios','Manutenção de cílios','Bronzeamento','Avaliação estética'],
- dados:[['09:00','Limpeza de pele','Beltrana','Júlia',12000,'Região: rosto'],['10:30','Drenagem linfática','Camila','Júlia',12000,'Região: pernas'],['14:00','Design de sobrancelha','Paula','Rita',4000,'']]},
-clinica:{nome:'Clínica Vida',dono:'Dra. Ana',sigla:'CL',desc:'Paciente, sala e convênio',campo:'Convênio / sala',feito:'Consulta feita',faltou:'Paciente faltou',dia:'pacientes do dia',
+ servicos:['Limpeza de pele','Peeling','Microagulhamento','Massagem relaxante','Drenagem linfática','Massagem modeladora','Depilação perna','Depilação axila','Depilação virilha','Design de sobrancelha','Henna sobrancelha','Extensão de cílios','Manutenção de cílios','Bronzeamento','Avaliação estética'],},
+clinica:{nome:'Marca Aí',dono:'',sigla:'CL',desc:'Paciente, sala e convênio',campo:'Convênio / sala',feito:'Consulta feita',faltou:'Paciente faltou',dia:'pacientes do dia',
  cores:['#0a1f1c','#12302b','#2fae9c','#7fd8ca','#0d574d','#eaf6f3','#b7d4ce','#143a34','system-ui,sans-serif'],
- servicos:['Consulta','Retorno','Avaliação','Exame','Coleta de exame','Terapia / psicologia','Fisioterapia','Odontologia — avaliação','Limpeza dental','Nutrição','Vacina','Curativo','Teleconsulta'],
- dados:[['09:00','Consulta','Cicrano','Dra. Ana',20000,'Particular · Sala 2'],['10:30','Retorno','Maria','Dr. Paulo',10000,'Plano · Sala 1'],['14:00','Exame','José','Equipe',18000,'Plano · Coleta']]},
-oficina:{nome:'Oficina do Carlos',dono:'Carlos',sigla:'OF',desc:'Carro, placa e ordem de serviço',campo:'Veículo / OS',feito:'Serviço pronto',faltou:'Não trouxe o carro',dia:'carros do dia',
+ servicos:['Consulta','Retorno','Avaliação','Exame','Coleta de exame','Terapia / psicologia','Fisioterapia','Odontologia — avaliação','Limpeza dental','Nutrição','Vacina','Curativo','Teleconsulta'],},
+oficina:{nome:'Marca Aí',dono:'',sigla:'OF',desc:'Carro, placa e ordem de serviço',campo:'Veículo / OS',feito:'Serviço pronto',faltou:'Não trouxe o carro',dia:'carros do dia',
  cores:['#0c0e11','#181c21','#e8a33d','#f7c877','#7a5514','#f2f0ea','#c9c4b8','#23272e','system-ui,sans-serif'],
- servicos:['Diagnóstico','Revisão completa','Troca de óleo','Freios','Suspensão','Alinhamento','Balanceamento','Alinhamento + balanceamento','Elétrica / bateria','Ar-condicionado','Injeção eletrônica','Embreagem','Troca de correia','Escapamento','Pré-compra / vistoria'],
- dados:[['09:00','Troca de óleo','Fulano','Carlos',18000,'Gol 2019','ABC1D23'],['10:30','Freios','Roberto','Marcos',28000,'Onix 2021','XYZ9K87'],['14:00','Diagnóstico','Sandra','Carlos',12000,'HB20 2020','MNO4P56']]}};
+ servicos:['Diagnóstico','Revisão completa','Troca de óleo','Freios','Suspensão','Alinhamento','Balanceamento','Alinhamento + balanceamento','Elétrica / bateria','Ar-condicionado','Injeção eletrônica','Embreagem','Troca de correia','Escapamento','Pré-compra / vistoria'],}};
 const BASE_CLINICA=JSON.parse(JSON.stringify(RAMOS.clinica));
-let ags=[];
+let ags=[],SERVICOS_REAIS=[],PROFS_REAIS=[],HORARIOS_REAIS=[],DIAS_REAIS=[1,2,3,4,5,6];
 function tema(t){const r=RAMOS[t],c=r.cores,s=document.documentElement.style;
  [['--fundo',c[0]],['--sup',c[1]],['--acc',c[2]],['--acc2',c[3]],['--esc',c[4]],['--txt',c[5]],['--suave',c[6]],['--cab',c[7]],['--titulo',c[8]]].forEach(([k,v])=>s.setProperty(k,v));
  $('app').dataset.tipo=t;$('app').dataset.espec=(t==='clinica'&&typeof especialidade!=='undefined'&&especialidade)?especialidade.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,'-'):'';$('sigla').textContent=r.sigla;
- $('negocio').textContent=r.nome;$('donoNome').textContent='com '+r.dono;}
+ $('negocio').textContent=r.nome;$('donoNome').textContent=r.dono?'com '+r.dono:'';}
 const ROTULO_TIPO={barbearia:'Barbearia',salao:'Salão de beleza',estetica:'Estética',clinica:'Clínica',oficina:'Oficina mecânica'};
 function telaTipo(){$('abas').style.display='none';tema('barbearia');$('negocio').textContent='Marca Aí';$('donoNome').textContent='';$('sigla').style.display='none';
  $('titulo').textContent='Olá! Qual é o seu tipo de serviço?';$('resumoTopo').textContent='Escolha um para montar a agenda do seu jeito.';
@@ -365,7 +361,7 @@ function escolher(t){$('sigla').style.display='';tipo=t;especialidade='';if(t===
 function telaEspecialidade(){$('titulo').textContent='Qual é a especialidade?';$('resumoTopo').textContent='Cada área tem sua agenda de consultas.';
  $('conteudo').innerHTML=ESPECIALIDADES.map((e,i)=>`<button class="tipo" style="animation-delay:${i*50}ms;--c1:${ESPEC[e].cor};--c2:${ESPEC[e].cor}" onclick="escolherEspecialidade('${e}')"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#0d2b27" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ESPEC[e].icone}</svg></span><span><b>${e}</b><span>${ESPEC[e].servicos.slice(0,3).join(' · ')}</span></span></button>`).join('')
  +`<button class="btn2" style="width:100%;margin-top:12px" onclick="login()">Voltar ao login</button>`}
-function escolherEspecialidade(e){especialidade=e;RAMOS.clinica=JSON.parse(JSON.stringify(BASE_CLINICA));const x=ESPEC[e],r=RAMOS.clinica;r.sigla=x.sigla;r.campo=x.campo;r.feito=x.feito;r.servicos=x.servicos;r.cores[2]=x.cor;tema('clinica');$('donoNome').textContent=e+' · com '+r.dono;entrarReal()}
+function escolherEspecialidade(e){especialidade=e;RAMOS.clinica=JSON.parse(JSON.stringify(BASE_CLINICA));const x=ESPEC[e],r=RAMOS.clinica;r.sigla=x.sigla;r.campo=x.campo;r.feito=x.feito;r.servicos=x.servicos;r.cores[2]=x.cor;tema('clinica');$('donoNome').textContent=e+(r.dono?' · com '+r.dono:'');entrarReal()}
 function login(){const t=tipo;$('abas').style.display='none';tema(t);if(t==='clinica'&&especialidade)$('donoNome').textContent=especialidade+' · com '+RAMOS[t].dono;
  $('titulo').textContent='Entrar';$('resumoTopo').textContent='Senha do dono do servidor. Fica só neste aparelho.';
  $('conteudo').innerHTML=`<div class="card anim"><label for="senha">${tipo==='clinica'?'Senha da dona':'Senha do dono'}</label>
@@ -382,6 +378,13 @@ async function entrarReal(){
 function entrar(){if(tipo==='clinica'&&!especialidade){const v=$('senha').value.trim();if(v)TOKEN=v;telaEspecialidade();return}
   TOKEN=$('senha').value.trim();if(!TOKEN){toast('Digita a senha.');return}entrarReal()}
 const ICONES={Principal:'<path d="M4 11 12 4l8 7v9H4z"/>',Agenda:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>','Ações':'<path d="M5 12h14M12 5v14"/>',Caixa:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="3"/>'};
+
+async function salvarAjustes(){try{const j=await apiReq('PATCH','/api/dono/config',{negocio:$('ajNegocio').value,dono_nome:$('ajDono').value,horarios:$('ajHorarios').value.split(',').map(x=>x.trim()).filter(Boolean),dias_funcionamento:$('ajDias').value.split(',').map(x=>+x.trim()).filter(x=>x>=0&&x<=6)});await carregarReal();render();toast(j.aviso||'Ajustes salvos')}catch(e){toast(e.message)}}
+async function salvarServico(id,nome,dur){try{await apiReq('POST','/api/dono/servicos',{id,nome,duracao_min:dur,preco_centavos:Math.round(parseFloat($('preco-'+id).value.replace(',','.'))*100)});await carregarReal();render();toast('Preço salvo')}catch(e){toast(e.message)}}
+async function criarServico(){try{await apiReq('POST','/api/dono/servicos',{nome:$('novoServico').value,duracao_min:40,preco_centavos:Math.round(parseFloat(($('novoPreco').value||'0').replace(',','.'))*100)});await carregarReal();render();toast('Serviço adicionado')}catch(e){toast(e.message)}}
+async function criarProf(){try{await apiReq('POST','/api/dono/profissionais',{nome:$('novoProf').value});await carregarReal();render();toast('Profissional adicionado')}catch(e){toast(e.message)}}
+async function marcarManual(bloqueio){try{await apiReq('POST','/api/dono/manual',{nome:bloqueio?'Bloqueio':$('manNome').value,telefone:$('manTel').value,inicio:new Date($('manQuando').value).toISOString(),bloqueio});await carregarReal();render();toast(bloqueio?'Horário bloqueado':'Marcado')}catch(e){toast(e.message)}}
+async function baixarBackup(){try{const j=await apiReq('GET','/api/dono/backup');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,2)],{type:'application/json'}));a.download='marca-ai-backup.json';a.click();toast('Backup baixado')}catch(e){toast(e.message)}}
 function toast(txt){const t=$('toast');t.innerHTML=`<span>${esc(txt)}</span>`;t.style.display='flex';
  clearTimeout(t._x);t._x=setTimeout(()=>t.style.display='none',3200)}
 function motivo(){return (tipo==='clinica'&&especialidade)?`<span class="motivo" aria-hidden="true"><svg viewBox="0 0 24 24">${ESPEC[especialidade].icone}</svg></span>`:''}
@@ -402,13 +405,14 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
  $('abas').innerHTML=['Principal','Agenda','Ações','Caixa'].map((x,i)=>
  `<button class="${aba===x?'on':''}" onclick="aba='${x}';render()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${ICONES[x]}</svg>${rotulos[i]}</button>`).join('');
  let h='';
- if(aba==='Principal'){$('titulo').textContent='Bom dia, '+r.dono.split(' ').pop();
+ if(aba==='Principal'){$('titulo').textContent=r.dono?'Bom dia, '+r.dono.split(' ').pop():'Bom dia';
   $('resumoTopo').textContent=proximo?`Próximo: ${proximo.hora} · ${proximo.cliente}`:'Ninguém esperando hoje';
   h=`<div class="hero anim">${motivo()}<small>GANHO PREVISTO DE HOJE</small><div class="valor">${real(previsto)}</div>
   <div>${dia.length} ${r.dia} · recebido ${real(recebido)}</div></div>`
   +aosPoucos(ags,(a,i)=>card(a,a.status==='confirmado'?`<div class="acoes">
    <button class="btn2" onclick="patchAg('${a.id}',{status:'atendido'},'${r.feito}')">${r.feito}</button>
-   <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true},'Marcado em Ações')">${r.faltou}</button></div>`:'',a===proximo,i))
+   <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true},'Marcado em Ações')">${r.faltou}</button>
+   ${a.extra?`<a class="btn2" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="https://wa.me/${a.extra.replace(/\D/g,'')}?text=${encodeURIComponent('Oi '+a.cliente+'! Lembrete do seu horário hoje às '+a.hora+' ('+a.servico+'). Confirma pra mim?')}">Lembrar no WhatsApp</a>`:''}</div>`:'',a===proximo,i))
   +((tipo==='clinica'&&especialidade&&ESPEC[especialidade].exames)?`<h2>Exames de ${esc(especialidade)}</h2><p class="sub">Exames e procedimentos que a área realiza.</p><div class="chips">${ESPEC[especialidade].exames.map(x=>`<span class="chip">${esc(x)}</span>`).join('')}</div>`:'')
   +`<h2>Serviços do ramo</h2><p class="sub">Preço e duração editáveis pelo dono.</p>
     <div class="chips">${r.servicos.map(s=>`<span class="chip">${esc(s)}</span>`).join('')}</div>`;}
@@ -429,6 +433,29 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
    <button class="btn2 ${a.marcado?'sel':''}" onclick="patchAg('${a.id}',{marcado_acoes:${a.marcado?'false':'true'}})">${a.marcado?'Marcado':'Deixar marcado'}</button>
    <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true})">${r.faltou}</button></div>`,false,i))
    ||'<div class="card anim">Ninguém marcado. Bom sinal.</div>');}
+
+  h+=`<h2>Ajustes do negócio</h2><div class="card anim">
+   <label>Nome do negócio</label><input id="ajNegocio" value="${esc(RAMOS[tipo].nome)}">
+   <label>Seu nome</label><input id="ajDono" value="${esc(RAMOS[tipo].dono)}" placeholder="Como quer ser chamado">
+   <label>Horários (separados por vírgula)</label><input id="ajHorarios" value="${esc(HORARIOS_REAIS.join(', '))}">
+   <label>Dias abertos (1=seg … 6=sáb, 0=dom)</label><input id="ajDias" value="${esc(DIAS_REAIS.join(', '))}">
+   <button class="btn" onclick="salvarAjustes()">Salvar ajustes</button>
+   <button class="btn2" style="width:100%;margin-top:10px" onclick="baixarBackup()">Baixar backup (JSON)</button></div>
+   <h2>Serviços e preços</h2><div class="card anim">
+   ${SERVICOS_REAIS.map(s=>`<label>${esc(s.nome)}</label><input id="preco-${s.id}" inputmode="decimal" value="${(s.preco_centavos/100).toFixed(2).replace('.',',')}"><button class="btn2" style="width:100%;margin:6px 0 12px" onclick="salvarServico('${s.id}','${esc(s.nome)}',${s.duracao_min})">Salvar preço</button>`).join('')}
+   <label>Novo serviço</label><input id="novoServico" placeholder="Nome do serviço">
+   <label>Preço (R$)</label><input id="novoPreco" inputmode="decimal" placeholder="35,00">
+   <button class="btn" onclick="criarServico()">Adicionar serviço</button></div>
+   <h2>Profissionais</h2><div class="card anim">
+   <p class="sub">${PROFS_REAIS.map(p=>esc(p.nome)).join(' · ')||'Nenhum ainda'}</p>
+   <label>Novo profissional</label><input id="novoProf" placeholder="Nome">
+   <button class="btn" onclick="criarProf()">Adicionar profissional</button></div>
+   <h2>Marcar na mão / bloquear</h2><div class="card anim">
+   <label>Nome (ou “Bloqueio”)</label><input id="manNome" placeholder="Nome do cliente">
+   <label>WhatsApp (opcional)</label><input id="manTel" inputmode="tel" placeholder="(88) 99999-9999">
+   <label>Dia e hora</label><input id="manQuando" type="datetime-local">
+   <button class="btn" onclick="marcarManual(false)">Marcar</button>
+   <button class="btn2" style="width:100%;margin-top:10px" onclick="marcarManual(true)">Bloquear esse horário</button></div>`;
  if(aba==='Caixa'){$('titulo').textContent='Caixa';$('resumoTopo').textContent='Toca pra registrar como cada um pagou';
   const falta=previsto-recebido,pct=previsto?Math.round(recebido/previsto*100):0;
   h=`<div class="hero anim">${motivo()}<small>FALTA RECEBER</small><div class="valor">${real(falta)}</div>

@@ -34,11 +34,11 @@ header span{color:#b8b0a4;font-size:14px}
 <header><b id="negocio">Agendar horário</b><span id="sub">Marca Aí · agendamento por conversa</span></header>
 <div id="chat"></div>
 <div id="barra"><input id="texto" autocomplete="off" enterkeyhint="send" aria-label="Sua resposta"><button id="enviar">Enviar</button></div>
-</main><script>
+</main><footer style="padding:10px 18px calc(14px + env(safe-area-inset-bottom));font-size:13px;color:#b8b0a4"><a href="/privacidade" style="color:#e8b95a">Privacidade</a> · <a href="/termos" style="color:#e8b95a">Termos</a></footer><script>
 const $=id=>document.getElementById(id);
 const real=c=>'R$ '+(c/100).toFixed(2).replace('.',',');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let CFG=null;const sel={servico:null,profissional:'primeiro',data:null,hora:null,nome:'',telefone:''};
+const SLUG=new URLSearchParams(location.search).get('n')||localStorage.getItem('marcaai_slug')||'';if(SLUG)localStorage.setItem('marcaai_slug',SLUG);const qs=SLUG?'?n='+encodeURIComponent(SLUG):'';let CFG=null;const sel={servico:null,profissional:'primeiro',data:null,hora:null,nome:'',telefone:''};
 let etapa='servico',aguardandoTexto=null;
 const rolar=()=>window.scrollTo(0,document.body.scrollHeight);
 function bolha(texto,quem){const d=document.createElement('div');d.className='msg '+quem;d.innerHTML=esc(texto);$('chat').appendChild(d);rolar();return d}
@@ -79,10 +79,13 @@ function enviarTexto(){const v=$('texto').value.trim();if(!v||!aguardandoTexto)r
 $('enviar').onclick=enviarTexto;
 $('texto').addEventListener('keydown',e=>{if(e.key==='Enter')enviarTexto()});
 
+async function passoCancelar(){await botFala('Me manda seu WhatsApp com DDD pra eu achar o horário.');
+ pedirTexto('(88) 99999-9999',async tel=>{await botFala('Agora o código do horário (8 letras/números da confirmação).');
+  pedirTexto('Código',async cod=>{try{const r=await fetch('/api/cancelar',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({negocio_slug:SLUG,telefone:tel,codigo:cod})});const j=await r.json();if(!r.ok)throw new Error(j.erro);await botFala('Cancelado. Quando quiser marcar de novo, é só chamar.');opcoes([{rotulo:'Marcar horário',aoClicar:passoServico}])}catch(e){await botFala(e.message);opcoes([{rotulo:'Tentar de novo',aoClicar:passoCancelar},{rotulo:'Marcar horário',aoClicar:passoServico}])}})},{tipo:'tel',inputMode:'tel',mascara:mascaraTelefone,validar:telefoneValido})}
 async function passoServico(){etapa='servico';
  await botFala(`Oi! Sou o agendamento da ${CFG.negocio||CFG.barbearia}. Qual serviço você quer?`);
- opcoes(CFG.servicos.map(s=>({rotulo:s.nome,sub:`${real(s.preco_centavos)} · ${s.duracao_min} min`,
-   aoClicar:()=>{sel.servico=s;passoProfissional()}})))}
+ opcoes([...CFG.servicos.map(s=>({rotulo:s.nome,sub:`${real(s.preco_centavos)} · ${s.duracao_min} min`,
+   aoClicar:()=>{sel.servico=s;passoProfissional()}})),{rotulo:'Cancelar um horário',sub:'com o código da confirmação',aoClicar:passoCancelar}])}
 async function passoProfissional(){etapa='profissional';
  const profs=CFG.profissionais||CFG.barbeiros||[];
  if(profs.length<=1){sel.profissional=profs[0]?.id||'primeiro';return passoDia()}
@@ -90,15 +93,15 @@ async function passoProfissional(){etapa='profissional';
  opcoes([{rotulo:'Primeiro livre',padrao:true,sub:'recomendado · quem estiver livre no horário',aoClicar:()=>{sel.profissional='primeiro';passoDia()}},
   ...profs.map(p=>({rotulo:p.nome,aoClicar:()=>{sel.profissional=p.id;passoDia()}}))])}
 function diasOpcoes(){const out=[],nomes=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
- for(let i=0;i<7;i++){const d=new Date(Date.now()+i*864e5);
+ for(let i=0;i<14&&out.length<7;i++){const d=new Date(Date.now()+i*864e5);
   const iso=d.toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
   const rot=i===0?'Hoje':i===1?'Amanhã':nomes[new Date(iso+'T12:00:00-03:00').getDay()];
-  out.push({iso,rotulo:`${rot} ${iso.slice(8,10)}/${iso.slice(5,7)}`})}
+  if(CFG?.dias_funcionamento&&!CFG.dias_funcionamento.includes(new Date(iso+'T12:00:00-03:00').getDay()))continue;out.push({iso,rotulo:`${rot} ${iso.slice(8,10)}/${iso.slice(5,7)}`})}
  return out}
 async function passoDia(){etapa='dia';await botFala('Qual dia fica bom pra você?');
  opcoes(diasOpcoes().map(d=>({rotulo:d.rotulo,aoClicar:()=>{sel.data=d.iso;passoHora()}})))}
 async function passoHora(){etapa='hora';await botFala('Deixa eu ver os horários livres…');const sk=skeleton();
- try{const r=await fetch(`/api/horarios?servico_id=${sel.servico.id}&profissional_id=${sel.profissional}&data=${sel.data}`);
+ try{const r=await fetch(`/api/horarios?n=${encodeURIComponent(SLUG)}&servico_id=${sel.servico.id}&profissional_id=${sel.profissional}&data=${sel.data}`);
   const j=await r.json();sk.remove();if(!r.ok)throw new Error(j.erro||'Erro ao buscar horários');
   const livres=j.horarios.filter(h=>h.livre);
   if(!livres.length){await botFala('Nesse dia não tem horário livre pra esse serviço. Escolhe outro dia:');
@@ -119,26 +122,26 @@ async function passoTelefone(){etapa='telefone';
   {tipo:'tel',inputMode:'tel',autocomplete:'tel',mascara:mascaraTelefone,validar:telefoneValido})}
 async function passoConfirmar(){etapa='confirmar';
  const prof=(CFG.profissionais||CFG.barbeiros||[]).find(p=>p.id===sel.profissional);
- await botFala(`Confere comigo:\n${sel.servico.nome} · ${real(sel.servico.preco_centavos)}\n${prof?'Com '+prof.nome:'Primeiro profissional livre'}\nDia ${sel.data.slice(8,10)}/${sel.data.slice(5,7)} às ${sel.hora}\nNome: ${sel.nome}\n\nPosso confirmar?`);
+ await botFala(`Confere comigo:\n${sel.servico.nome} · ${real(sel.servico.preco_centavos)}\n${prof?'Com '+prof.nome:'Primeiro profissional livre'}\nDia ${sel.data.slice(8,10)}/${sel.data.slice(5,7)} às ${sel.hora}\nNome: ${sel.nome}\n\nAo confirmar você aceita a Política de Privacidade e os Termos (links no rodapé). Posso confirmar?`);
  opcoes([{rotulo:'Confirmar',aoClicar:confirmar},
          {rotulo:'Mudar dia/horário',aoClicar:passoDia},
          {rotulo:'Começar de novo',aoClicar:passoServico}])}
 async function confirmar(){if(!horaValida(sel.data,sel.hora)){await botFala('Esse horário acabou de passar. Escolhe outro:');return passoHora()}
  await botFala('Confirmando…');
  try{const r=await fetch('/api/agendar',{method:'POST',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({servico_id:sel.servico.id,profissional_id:sel.profissional,data:sel.data,
+   body:JSON.stringify({negocio_slug:SLUG,consentimento:true,servico_id:sel.servico.id,profissional_id:sel.profissional,data:sel.data,
      hora:sel.hora,nome:sel.nome,telefone:sel.telefone})});
   const j=await r.json();if(!r.ok)throw new Error(j.erro||'Não consegui agendar');
   const a=j.agendamento;
-  await botFala(`Confirmado, ${a.nome.split(' ')[0]}!\n${a.servico} com ${a.profissional||a.barbeiro}\nDia ${a.data.slice(8,10)}/${a.data.slice(5,7)} às ${a.hora} · ${real(a.preco_centavos)}\n\nChega uns minutinhos antes. Pra remarcar, chama o negócio. Obrigado!`);
-  opcoes([{rotulo:'Marcar outro horário',aoClicar:passoServico}]);
+  await botFala(`Confirmado, ${a.nome.split(' ')[0]}!\n${a.servico} com ${a.profissional||a.barbeiro}\nDia ${a.data.slice(8,10)}/${a.data.slice(5,7)} às ${a.hora} · ${real(a.preco_centavos)}\n\nCódigo do seu horário: ${a.codigo}\nGuarda ele: pra cancelar é só voltar aqui. Chega uns minutinhos antes. Obrigado!`);
+  opcoes([{rotulo:'Marcar outro horário',aoClicar:passoServico},{rotulo:'Cancelar um horário',aoClicar:passoCancelar}]);
  }catch(e){await botFala(e.message);
   opcoes([{rotulo:'Escolher outro horário',aoClicar:passoDia},{rotulo:'Começar de novo',aoClicar:passoServico}])}}
-(async()=>{const sk=skeleton();try{const r=await fetch('/api/config');CFG=await r.json();sk.remove();
+(async()=>{const sk=skeleton();try{const r=await fetch('/api/config'+qs);CFG=await r.json();sk.remove();
   if(!r.ok)throw new Error(CFG.erro||'Não consegui carregar');
   $('negocio').textContent=CFG.negocio||CFG.barbearia;
   if(CFG.dono_nome)$('sub').textContent='Com '+CFG.dono_nome+' · agendamento por conversa';
   document.title='Agendar — '+(CFG.negocio||CFG.barbearia);
   passoServico();
- }catch(e){sk.remove();bolha('Não consegui carregar agora. Atualiza a página daqui a pouco.','bot')}})();
+ }catch(e){sk.remove();bolha('Servidor acordando… tenta de novo em alguns segundos.','bot');opcoes([{rotulo:'Tentar de novo',aoClicar:()=>location.reload()}])}})();
 </script></body></html>
