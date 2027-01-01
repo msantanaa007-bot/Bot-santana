@@ -77,7 +77,9 @@ export function normalizaTelefone(bruto) {
 
 async function ocupadosDoDia(bid, data) {
   const ini = new Date(`${data}T00:00:00-03:00`), fim = new Date(ini.getTime() + 86400000);
-  return db(`agendamentos?barbearia_id=eq.${bid}&status=in.(pendente,confirmado)&inicio=gte.${q(ini.toISOString())}&inicio=lt.${q(fim.toISOString())}&select=barbeiro_id,inicio,fim`);
+  // Sobreposição, não só início no dia: bloqueio de período/dia todo que
+  // começou antes também fecha os horários de hoje.
+  return db(`agendamentos?barbearia_id=eq.${bid}&status=in.(pendente,confirmado)&inicio=lt.${q(fim.toISOString())}&fim=gt.${q(ini.toISOString())}&select=barbeiro_id,inicio,fim`);
 }
 function livreEm(ocupados, barbeiroId, inicio, fim) {
   return !ocupados.some(a => a.barbeiro_id === barbeiroId && new Date(a.inicio) < fim && inicio < new Date(a.fim));
@@ -140,7 +142,7 @@ async function donoPeriodo(data, dias) {
   const b = await negocio();
   const ini = new Date(`${data}T00:00:00-03:00`), fim = new Date(ini.getTime() + dias * 86400000);
   const [ags, clientes, profissionais, servicos] = await Promise.all([
-    db(`agendamentos?barbearia_id=eq.${b.id}&inicio=gte.${q(ini.toISOString())}&inicio=lt.${q(fim.toISOString())}&select=*&order=inicio`),
+    db(`agendamentos?barbearia_id=eq.${b.id}&inicio=lt.${q(fim.toISOString())}&fim=gt.${q(ini.toISOString())}&select=*&order=inicio`),
     db(`clientes?barbearia_id=eq.${b.id}&select=id,nome,whatsapp`),
     profissionaisAtivos(b.id), servicosAtivos(b.id)]);
   const nome = (lista, id) => lista.find(x => x.id === id);
@@ -148,6 +150,7 @@ async function donoPeriodo(data, dias) {
     id: a.id, inicio: a.inicio, fim: a.fim, status: a.status, preco_centavos: a.preco_centavos,
     forma_pagamento: a.forma_pagamento || null,
     marcado_acoes: !!a.marcado_acoes, observacao: a.observacao || '',
+    bloqueio: String(a.observacao || '').startsWith('Horário bloqueado pelo dono'),
     cliente: nome(clientes, a.cliente_id)?.nome || b.modelo.cliente, telefone: nome(clientes, a.cliente_id)?.whatsapp || '',
     profissional: nome(profissionais, a.barbeiro_id)?.nome || '',
     barbeiro: nome(profissionais, a.barbeiro_id)?.nome || '',
@@ -311,10 +314,13 @@ async function cancelarCliente(body){
   await db(`agendamentos?id=eq.${ag.id}&barbearia_id=eq.${b.id}`,{method:'PATCH',body:JSON.stringify({status:'cancelado'})});
   return {ok:true,cancelado:true};
 }
-// Dono marca na mao (encaixe, telefone, balcao) ou bloqueia horario.
+// Dono marca na mao (encaixe, telefone, balcao) ou bloqueia um periodo
+// (folga: inicio e fim, ex. 12h as 15h ou o dia todo). Bloqueio fecha o
+// periodo para TODOS os profissionais: nenhum cliente marca dentro dele.
 async function donoManual(body){
   const b=await negocio();
-  const nome=String(body?.nome||'').trim().slice(0,80);
+  const bloqueio=body?.bloqueio===true;
+  const nome=bloqueio?'Bloqueio':String(body?.nome||'').trim().slice(0,80);
   const telefone=normalizaTelefone(body?.telefone)||'balcao-'+Date.now();
   const inicio=new Date(body?.inicio||'');
   if(nome.length<2||Number.isNaN(inicio)) throw Object.assign(new Error('Nome ou horário inválido'),{status:400});
@@ -322,11 +328,50 @@ async function donoManual(body){
   const servico=servicos.find(x=>x.id===body?.servico_id)||servicos[0];
   const prof=profs.find(x=>x.id===body?.profissional_id)||profs[0];
   if(!servico||!prof) throw Object.assign(new Error('Cadastra serviço e profissional nos Ajustes primeiro'),{status:400});
+  // Fim do periodo: explicito (body.fim), duracao_min ou duracao do servico.
+  let fim;
+  if(body?.fim!==undefined){fim=new Date(body.fim);
+    if(Number.isNaN(fim)) throw Object.assign(new Error('Hora de fim inválida'),{status:400});}
+  else fim=new Date(inicio.getTime()+(Number(body?.duracao_min)||servico.duracao_min)*60000);
+  if(fim<=inicio) throw Object.assign(new Error('A hora de fim tem que ser depois da hora de início'),{status:400});
+  if(fim-inicio>31*86400000) throw Object.assign(new Error('Período longo demais: bloqueia no máximo 31 dias de uma vez'),{status:400});
   let [cliente]=await db(`clientes?barbearia_id=eq.${b.id}&whatsapp=eq.${q(telefone)}&select=id`);
   if(!cliente)[cliente]=await db('clientes',{method:'POST',body:JSON.stringify({barbearia_id:b.id,nome,whatsapp:telefone})});
-  const fim=new Date(inicio.getTime()+(body?.duracao_min||servico.duracao_min)*60000);
-  try{const [ag]=await db('agendamentos',{method:'POST',body:JSON.stringify({barbearia_id:b.id,barbeiro_id:prof.id,servico_id:servico.id,cliente_id:cliente.id,inicio:inicio.toISOString(),fim:fim.toISOString(),status:'confirmado',preco_centavos:body?.bloqueio?0:servico.preco_centavos,observacao:body?.bloqueio?'Horário bloqueado pelo dono':''})});
-  return {ok:true,id:ag.id}}catch(e){if(ehConflito(e))throw Object.assign(new Error('Horário ocupado'),{status:409});throw e}
+  if(!bloqueio){
+    try{const [ag]=await db('agendamentos',{method:'POST',body:JSON.stringify({barbearia_id:b.id,barbeiro_id:prof.id,servico_id:servico.id,cliente_id:cliente.id,inicio:inicio.toISOString(),fim:fim.toISOString(),status:'confirmado',preco_centavos:servico.preco_centavos,observacao:''})});
+    return {ok:true,id:ag.id}}catch(e){if(ehConflito(e))throw Object.assign(new Error('Horário ocupado'),{status:409});throw e}
+  }
+  // Ja tem cliente (ou outro bloqueio) dentro do periodo? Nao bloqueia por
+  // cima: o dono remarca/cancela primeiro e tenta de novo.
+  const dentro=await db(`agendamentos?barbearia_id=eq.${b.id}&status=in.(pendente,confirmado)&inicio=lt.${q(fim.toISOString())}&fim=gt.${q(inicio.toISOString())}&select=id,observacao`);
+  if(dentro.length) throw Object.assign(new Error(dentro.some(a=>String(a.observacao||'').startsWith('Horário bloqueado pelo dono'))
+    ?'Esse período já está bloqueado':'Já tem cliente marcado nesse período. Remarca ou cancela ele primeiro.'),{status:409});
+  // Uma linha por profissional, ligadas pelo grupo na observacao, para a
+  // remocao tirar o periodo inteiro de uma vez.
+  const grupo=crypto.randomUUID();
+  const criados=[];
+  try{
+    for(const p of profs){
+      const [ag]=await db('agendamentos',{method:'POST',body:JSON.stringify({barbearia_id:b.id,barbeiro_id:p.id,servico_id:servico.id,cliente_id:cliente.id,inicio:inicio.toISOString(),fim:fim.toISOString(),status:'confirmado',preco_centavos:0,observacao:'Horário bloqueado pelo dono|'+grupo})});
+      criados.push(ag.id);
+    }
+  }catch(e){
+    for(const id of criados) await db(`agendamentos?id=eq.${q(id)}&barbearia_id=eq.${b.id}`,{method:'DELETE'}).catch(()=>{});
+    if(ehConflito(e)) throw Object.assign(new Error('Já tem cliente marcado nesse período. Remarca ou cancela ele primeiro.'),{status:409});
+    throw e;
+  }
+  return {ok:true,id:criados[0],ids:criados,bloqueio:true,inicio:inicio.toISOString(),fim:fim.toISOString()};
+}
+// Remove o bloqueio inteiro (todas as linhas do grupo), liberando o periodo.
+async function donoRemoverBloqueio(id){
+  const b=await negocio();
+  const [alvo]=await db(`agendamentos?id=eq.${q(id)}&barbearia_id=eq.${b.id}&select=id,observacao`);
+  if(!alvo||!String(alvo.observacao||'').startsWith('Horário bloqueado pelo dono'))
+    throw Object.assign(new Error('Bloqueio não encontrado'),{status:404});
+  const grupo=String(alvo.observacao).split('|')[1];
+  const filtro=grupo?`barbearia_id=eq.${b.id}&observacao=eq.${q(alvo.observacao)}`:`id=eq.${q(alvo.id)}&barbearia_id=eq.${b.id}`;
+  const rows=await db(`agendamentos?${filtro}`,{method:'PATCH',body:JSON.stringify({status:'cancelado'})});
+  return {ok:true,removidos:rows?.length||1};
 }
 // Ajustes do dono: nome, dono, tipo, horarios, dias, servicos, profissionais.
 async function donoConfig(body){
@@ -506,6 +551,8 @@ export function criarServidor() {
           if (!(await donoAutorizado(req))) { registrarFalhaDono(req); return json(res, 401, { erro: 'Senha do dono inválida' }); }
           if (req.method === 'GET' && url.pathname === '/api/dono/backup') return json(res, 200, await donoBackup());
           if (req.method === 'POST' && url.pathname === '/api/dono/manual') return json(res, 201, await donoManual(await lerBody(req)));
+          const mb = url.pathname.match(/^\/api\/dono\/bloqueios\/([\w-]+)$/);
+          if (req.method === 'DELETE' && mb) return json(res, 200, await donoRemoverBloqueio(mb[1]));
           if (req.method === 'PATCH' && url.pathname === '/api/dono/config') return json(res, 200, await donoConfig(await lerBody(req)));
           if (req.method === 'POST' && url.pathname === '/api/dono/servicos') return json(res, 200, await donoServico(await lerBody(req)));
           if (req.method === 'POST' && url.pathname === '/api/dono/profissionais') return json(res, 200, await donoProfissional(await lerBody(req)));
