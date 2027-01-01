@@ -56,6 +56,7 @@ nav svg{width:30px;height:30px;padding:5px}
 .dia{margin-top:14px}.dia.passado{opacity:.45}
 .dia-cab{display:flex;justify-content:space-between;gap:10px}
 .filtros{display:flex;gap:9px;margin-bottom:4px}.filtros button{flex:1}
+.trocar{display:flex;gap:10px;margin-bottom:14px}.trocar button{flex:1}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .chip{font-size:13px;font-weight:650;padding:8px 12px;border-radius:999px;border:1px solid var(--linha);background:linear-gradient(180deg,#ffffff18,#ffffff05);box-shadow:0 3px 0 #0007}
 h2{font-family:var(--titulo);font-weight:600;font-size:24px;margin:22px 0 2px}
@@ -291,15 +292,23 @@ const hojeISO=()=>new Date().toLocaleDateString('en-CA',{timeZone:'America/Forta
 const horaDe=iso=>new Date(iso).toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza',hour:'2-digit',minute:'2-digit'});
 const dataDe=iso=>new Date(iso).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
 const FORMA={pix:'Pix',cartao:'Cartão',dinheiro:'Dinheiro'};
-function mapAg(a){return {id:a.id,hora:horaDe(a.inicio),data:dataDe(a.inicio),servico:a.servico||'',cliente:a.cliente||'Cliente',
-  prof:a.profissional||a.barbeiro||'',preco:a.preco_centavos||0,extra:a.telefone||'',placa:'',
+function mapAg(a){const bloqueio=!!a.bloqueio||String(a.observacao||'').startsWith('Horário bloqueado pelo dono');
+  const diaTodo=bloqueio&&(new Date(a.fim)-new Date(a.inicio))>=23*3600000;
+  return {id:a.id,hora:horaDe(a.inicio),horaFim:horaDe(a.fim),inicio:a.inicio,fim:a.fim,data:dataDe(a.inicio),servico:a.servico||'',cliente:bloqueio?'Folga / bloqueado':(a.cliente||'Cliente'),
+  prof:a.profissional||a.barbeiro||'',preco:a.preco_centavos||0,extra:bloqueio?'':(a.telefone||''),placa:'',bloqueio,diaTodo,
+  periodo:diaTodo?'Dia todo':horaDe(a.inicio)+' às '+horaDe(a.fim),
   status:a.status==='pendente'?'confirmado':a.status,pago:FORMA[a.forma_pagamento]||null,marcado:!!a.marcado_acoes}}
 async function carregarReal(){
   const j=await apiReq('GET','/api/dono/semana?data='+hojeISO());
   NEGOCIO_REAL=j.negocio||j.barbearia||'';
   if(j.dono_nome) RAMOS[tipo].dono=j.dono_nome;
   if(NEGOCIO_REAL) RAMOS[tipo].nome=NEGOCIO_REAL;
-  SEMANA=(j.agendamentos||[]).map(mapAg);SERVICOS_REAIS=j.servicos||[];PROFS_REAIS=j.profissionais||[];HORARIOS_REAIS=j.horarios||[];DIAS_REAIS=j.dias_funcionamento||DIAS_REAIS;if(SERVICOS_REAIS.length)RAMOS[tipo].servicos=SERVICOS_REAIS.map(s=>s.nome);
+  // Bloqueio de período vira uma linha por profissional no servidor;
+  // aqui aparece uma vez só (remover tira o período inteiro).
+  const vistos=new Set();
+  SEMANA=(j.agendamentos||[]).map(mapAg).filter(a=>{if(a.bloqueio&&a.status==='cancelado')return false;if(!a.bloqueio)return true;
+    const k=a.inicio+'|'+a.fim;if(vistos.has(k))return false;vistos.add(k);return true});
+  SERVICOS_REAIS=j.servicos||[];PROFS_REAIS=j.profissionais||[];HORARIOS_REAIS=j.horarios||[];DIAS_REAIS=j.dias_funcionamento||DIAS_REAIS;if(SERVICOS_REAIS.length)RAMOS[tipo].servicos=SERVICOS_REAIS.map(s=>s.nome);
   ags=SEMANA.filter(a=>a.data===hojeISO());
   tema(tipo);
   if(tipo==='clinica'&&especialidade)$('donoNome').textContent=especialidade+(RAMOS[tipo].dono?' · com '+RAMOS[tipo].dono:'');
@@ -340,6 +349,7 @@ clinica:{nome:'Marca Aí',dono:'',sigla:'CL',desc:'Paciente, sala e convênio',c
 oficina:{nome:'Marca Aí',dono:'',sigla:'OF',desc:'Carro, placa e ordem de serviço',campo:'Veículo / OS',feito:'Serviço pronto',faltou:'Não trouxe o carro',dia:'carros do dia',
  cores:['#0c0e11','#181c21','#e8a33d','#f7c877','#7a5514','#f2f0ea','#c9c4b8','#23272e','system-ui,sans-serif'],
  servicos:['Diagnóstico','Revisão completa','Troca de óleo','Freios','Suspensão','Alinhamento','Balanceamento','Alinhamento + balanceamento','Elétrica / bateria','Ar-condicionado','Injeção eletrônica','Embreagem','Troca de correia','Escapamento','Pré-compra / vistoria'],}};
+const RAMOS_ORIG=JSON.parse(JSON.stringify(RAMOS));
 const BASE_CLINICA=JSON.parse(JSON.stringify(RAMOS.clinica));
 let ags=[],SERVICOS_REAIS=[],PROFS_REAIS=[],HORARIOS_REAIS=[],DIAS_REAIS=[1,2,3,4,5,6];
 function tema(t){const r=RAMOS[t],c=r.cores,s=document.documentElement.style;
@@ -357,9 +367,17 @@ const EXAMES_ESPEC={Ortopedia:["Raio-X","Ultrassom musculoesquelético","Densito
 for(const k in EXAMES_ESPEC){if(ESPEC[k]){ESPEC[k].exames=EXAMES_ESPEC[k];for(const n of EXAMES_ESPEC[k])if(!ESPEC[k].servicos.includes(n))ESPEC[k].servicos.push(n);}}
 const ESPECIALIDADES=Object.keys(ESPEC);
 let especialidade='';
-function escolher(t){$('sigla').style.display='';tipo=t;especialidade='';if(t==='clinica')RAMOS.clinica=JSON.parse(JSON.stringify(BASE_CLINICA));tema(t);login()} 
-function telaEspecialidade(){$('titulo').textContent='Qual é a especialidade?';$('resumoTopo').textContent='Cada área tem sua agenda de consultas.';
+function limparEstado(){SEMANA=[];ags=[];SERVICOS_REAIS=[];PROFS_REAIS=[];HORARIOS_REAIS=[];DIAS_REAIS=[1,2,3,4,5,6];NEGOCIO_REAL='';aba='Principal';filtro='Marcados';mostrarAte=6;
+ for(const k in RAMOS)RAMOS[k]=JSON.parse(JSON.stringify(RAMOS_ORIG[k]));}
+function trocarProfissao(){limparEstado();tipo=null;especialidade='';localStorage.removeItem('marcaai_tipo');localStorage.removeItem('marcaai_espec');telaTipo();}
+function trocarEspecialidade(){limparEstado();especialidade='';localStorage.removeItem('marcaai_espec');tema('clinica');telaEspecialidade();}
+function botoesTrocar(){if(!tipo)return'';
+ return `<div class="trocar">${(tipo==='clinica'&&especialidade)?`<button class="btn2" onclick="trocarEspecialidade()">← Trocar de especialidade</button>`:''}<button class="btn2" onclick="trocarProfissao()">← Trocar de profissão</button></div>`}
+function escolher(t){$('sigla').style.display='';tipo=t;especialidade='';if(t==='clinica')RAMOS.clinica=JSON.parse(JSON.stringify(BASE_CLINICA));tema(t);
+ if(TOKEN){if(t==='clinica')telaEspecialidade();else entrarReal();}else login()}
+function telaEspecialidade(){$('abas').style.display='none';$('titulo').textContent='Qual é a especialidade?';$('resumoTopo').textContent='Cada área tem sua agenda de consultas.';
  $('conteudo').innerHTML=ESPECIALIDADES.map((e,i)=>`<button class="tipo" style="animation-delay:${i*50}ms;--c1:${ESPEC[e].cor};--c2:${ESPEC[e].cor}" onclick="escolherEspecialidade('${e}')"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#0d2b27" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ESPEC[e].icone}</svg></span><span><b>${e}</b><span>${ESPEC[e].servicos.slice(0,3).join(' · ')}</span></span></button>`).join('')
+ +`<button class="btn2" style="width:100%;margin-top:12px" onclick="trocarProfissao()">← Trocar de profissão</button>`
  +`<button class="btn2" style="width:100%;margin-top:12px" onclick="login()">Voltar ao login</button>`}
 function escolherEspecialidade(e){especialidade=e;RAMOS.clinica=JSON.parse(JSON.stringify(BASE_CLINICA));const x=ESPEC[e],r=RAMOS.clinica;r.sigla=x.sigla;r.campo=x.campo;r.feito=x.feito;r.servicos=x.servicos;r.cores[2]=x.cor;tema('clinica');$('donoNome').textContent=e+(r.dono?' · com '+r.dono:'');entrarReal()}
 function login(){const t=tipo;$('abas').style.display='none';tema(t);if(t==='clinica'&&especialidade)$('donoNome').textContent=especialidade+' · com '+RAMOS[t].dono;
@@ -367,7 +385,8 @@ function login(){const t=tipo;$('abas').style.display='none';tema(t);if(t==='cli
  $('conteudo').innerHTML=`<div class="card anim"><label for="senha">${tipo==='clinica'?'Senha da dona':'Senha do dono'}</label>
  <input id="senha" type="password" placeholder="Sua senha" enterkeyhint="go">
  <button class="btn" onclick="entrar()">Entrar</button>
- <button class="btn2" style="width:100%;margin-top:12px" onclick="telaTipo()">Trocar tipo de serviço</button></div>`;
+ ${(tipo==='clinica'&&especialidade)?`<button class="btn2" style="width:100%;margin-top:12px" onclick="trocarEspecialidade()">← Trocar de especialidade</button>`:''}
+ <button class="btn2" style="width:100%;margin-top:12px" onclick="trocarProfissao()">← Trocar de profissão</button></div>`;
  $('senha').addEventListener('keydown',e=>{if(e.key==='Enter')entrar()});}
 async function entrarReal(){
   $('conteudo').innerHTML='<div class="skel" aria-label="Carregando agenda"><i></i><i></i><i></i></div><div class="skel"><i></i><i></i><i></i></div><p class="sub">Carregando agenda… o servidor grátis pode demorar pra acordar.</p>';
@@ -383,24 +402,36 @@ async function salvarAjustes(){try{const j=await apiReq('PATCH','/api/dono/confi
 async function salvarServico(id,nome,dur){try{await apiReq('POST','/api/dono/servicos',{id,nome,duracao_min:dur,preco_centavos:Math.round(parseFloat($('preco-'+id).value.replace(',','.'))*100)});await carregarReal();render();toast('Preço salvo')}catch(e){toast(e.message)}}
 async function criarServico(){try{await apiReq('POST','/api/dono/servicos',{nome:$('novoServico').value,duracao_min:40,preco_centavos:Math.round(parseFloat(($('novoPreco').value||'0').replace(',','.'))*100)});await carregarReal();render();toast('Serviço adicionado')}catch(e){toast(e.message)}}
 async function criarProf(){try{await apiReq('POST','/api/dono/profissionais',{nome:$('novoProf').value});await carregarReal();render();toast('Profissional adicionado')}catch(e){toast(e.message)}}
-async function marcarManual(bloqueio){try{await apiReq('POST','/api/dono/manual',{nome:bloqueio?'Bloqueio':$('manNome').value,telefone:$('manTel').value,inicio:new Date($('manQuando').value).toISOString(),bloqueio});await carregarReal();render();toast(bloqueio?'Horário bloqueado':'Marcado')}catch(e){toast(e.message)}}
-async function baixarBackup(){try{const j=await apiReq('GET','/api/dono/backup');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,2)],{type:'application/json'}));a.download='marca-ai-backup.json';a.click();toast('Backup baixado')}catch(e){toast(e.message)}}
+async function marcarManual(){try{await apiReq('POST','/api/dono/manual',{nome:$('manNome').value,telefone:$('manTel').value,inicio:new Date($('manQuando').value).toISOString()});await carregarReal();render();toast('Marcado')}catch(e){toast(e.message)}}
+function alternarDiaTodo(){const todo=$('bloqDiaTodo').checked;$('bloqIni').disabled=todo;$('bloqFim').disabled=todo}
+async function bloquearPeriodo(){
+  const dia=$('bloqDia').value,todo=$('bloqDiaTodo').checked,ini=$('bloqIni').value,fim=$('bloqFim').value;
+  if(!dia){toast('Escolhe o dia da folga.');return}
+  if(!todo&&(!ini||!fim)){toast('Escolhe a hora de início e a de fim.');return}
+  if(!todo&&fim<=ini){toast('A hora de fim tem que ser depois da hora de início.');return}
+  const inicio=new Date(dia+'T'+(todo?'00:00':ini)+':00-03:00');
+  const fimD=todo?new Date(inicio.getTime()+86400000):new Date(dia+'T'+fim+':00-03:00');
+  try{await apiReq('POST','/api/dono/manual',{bloqueio:true,inicio:inicio.toISOString(),fim:fimD.toISOString()});
+    await carregarReal();render();toast(todo?'Dia todo bloqueado':'Período bloqueado. Ninguém marca nele.')}
+  catch(e){toast(e.message)}}
+async function removerBloqueio(id){try{await apiReq('DELETE','/api/dono/bloqueios/'+id);await carregarReal();render();toast('Bloqueio removido. Período livre de novo.')}catch(e){toast(e.message)}}
+async function baixarBackup(){try{const j=await apiReq('GET','/api/dono/backup');const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(j,null,2)],{type:'application/json'}));a.download='marca-ai-copia-dos-dados.json';a.click();toast('Cópia dos dados baixada')}catch(e){toast(e.message)}}
 function toast(txt){const t=$('toast');t.innerHTML=`<span>${esc(txt)}</span>`;t.style.display='flex';
  clearTimeout(t._x);t._x=setTimeout(()=>t.style.display='none',3200)}
 function motivo(){return (tipo==='clinica'&&especialidade)?`<span class="motivo" aria-hidden="true"><svg viewBox="0 0 24 24">${ESPEC[especialidade].icone}</svg></span>`:''}
-function card(a,acoes,proximo,i){const st={confirmado:['Confirmado',''],atendido:['Atendido','ok'],faltou:['Faltou','mal'],cancelado:['Cancelado','mal']}[a.status]||[a.status,''];
+function card(a,acoes,proximo,i){const st=a.bloqueio?['Bloqueado','mal']:{confirmado:['Confirmado',''],atendido:['Atendido','ok'],faltou:['Faltou','mal'],cancelado:['Cancelado','mal']}[a.status]||[a.status,''];
  return `<article class="card anim ${proximo?'proximo':''}" style="animation-delay:${i*90}ms">${(tipo==='clinica'&&especialidade)?`<span class="marca-espec" aria-hidden="true"><svg viewBox="0 0 24 24">${ESPEC[especialidade].icone}</svg></span>`:''}<div class="topo">
- <div><div class="hora">${a.hora}</div><div class="nome">${esc(a.cliente)}</div>
- <div class="meta">${esc(a.servico)} · ${esc(a.prof)}</div>
+ <div><div class="hora">${a.bloqueio&&a.diaTodo?'Dia todo':a.hora}</div><div class="nome">${esc(a.cliente)}</div>
+ <div class="meta">${a.bloqueio?esc(a.periodo)+' · ninguém marca nesse período':esc(a.servico)+' · '+esc(a.prof)}</div>
  ${a.extra?`<div class="meta"><b>${RAMOS[tipo].campo||'Detalhe'}:</b> ${esc(a.extra)}</div>`:''}${a.placa?`<span class="placa">${esc(a.placa)}</span><br>`:''}
- <span class="selo ${st[1]}">${st[0]}</span>${a.marcado?' <span class="selo">em Ações</span>':''}${a.pago?` <span class="selo ok">Pago · ${a.pago}</span>`:''}</div>
- <div class="preco">${real(a.preco)}</div></div>${acoes||''}</article>`}
+ <span class="selo ${st[1]}">${st[0]}</span>${a.marcado&&!a.bloqueio?' <span class="selo">em Ações</span>':''}${a.pago?` <span class="selo ok">Pago · ${a.pago}</span>`:''}</div>
+ ${a.bloqueio?'':`<div class="preco">${real(a.preco)}</div>`}</div>${acoes||''}</article>`}
 function verMais(){manterScroll=true;mostrarAte+=6;render()}
 function aosPoucos(lista,fn){const corte=lista.slice(0,mostrarAte).map(fn).join('');
  return corte+(lista.length>mostrarAte?`<button class="btn2" style="width:100%;margin-top:12px" onclick="verMais()">Ver mais (${lista.length-mostrarAte})</button>`:'')}
-function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
+function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou'&&!a.bloqueio);
  const previsto=dia.reduce((s,a)=>s+a.preco,0),recebido=dia.filter(a=>a.pago).reduce((s,a)=>s+a.preco,0);
- const proximo=ags.find(a=>a.status==='confirmado');
+ const proximo=ags.find(a=>a.status==='confirmado'&&!a.bloqueio);
  const rotulos=['Principal','Agenda','Ações','Caixa'];
  $('abas').innerHTML=['Principal','Agenda','Ações','Caixa'].map((x,i)=>
  `<button class="${aba===x?'on':''}" onclick="aba='${x}';render()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${ICONES[x]}</svg>${rotulos[i]}</button>`).join('');
@@ -409,7 +440,8 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
   $('resumoTopo').textContent=proximo?`Próximo: ${proximo.hora} · ${proximo.cliente}`:'Ninguém esperando hoje';
   h=`<div class="hero anim">${motivo()}<small>GANHO PREVISTO DE HOJE</small><div class="valor">${real(previsto)}</div>
   <div>${dia.length} ${r.dia} · recebido ${real(recebido)}</div></div>`
-  +aosPoucos(ags,(a,i)=>card(a,a.status==='confirmado'?`<div class="acoes">
+  +aosPoucos(ags,(a,i)=>card(a,a.bloqueio?`<div class="acoes">
+   <button class="btn2" onclick="removerBloqueio('${a.id}')">Remover bloqueio</button></div>`:a.status==='confirmado'?`<div class="acoes">
    <button class="btn2" onclick="patchAg('${a.id}',{status:'atendido'},'${r.feito}')">${r.feito}</button>
    <button class="btn2" onclick="patchAg('${a.id}',{status:'faltou',marcado_acoes:true},'Marcado em Ações')">${r.faltou}</button>
    ${a.extra?`<a class="btn2" style="text-decoration:none;text-align:center" target="_blank" rel="noopener" href="https://wa.me/${a.extra.replace(/\D/g,'')}?text=${encodeURIComponent('Oi '+a.cliente+'! Lembrete do seu horário hoje às '+a.hora+' ('+a.servico+'). Confirma pra mim?')}">Lembrar no WhatsApp</a>`:''}</div>`:'',a===proximo,i))
@@ -424,10 +456,12 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
    +datas.map((dt,i)=>{const lista=SEMANA.filter(a=>a.data===dt).sort((x,y)=>x.hora.localeCompare(y.hora));
      if(!lista.length)return'';
      return `<h2>${dias[i]} · ${dt.slice(8,10)}/${dt.slice(5,7)}${dt===hojeISO()?' · hoje':''}</h2>`
-      +lista.map((a,k)=>`<div class="linha anim" style="animation-delay:${k*70}ms"><span class="h">${a.hora}</span><div><b>${esc(a.cliente)}</b><div class="meta">${esc(a.servico)} · ${esc(a.prof)}</div></div><span class="selo ${a.status==='atendido'?'ok':a.status==='faltou'?'mal':''}">${{confirmado:'Confirmado',atendido:'Atendido',faltou:'Faltou',cancelado:'Cancelado'}[a.status]||a.status}</span></div>`).join('')}).join('')
+      +lista.map((a,k)=>a.bloqueio
+        ?`<div class="linha anim" style="animation-delay:${k*70}ms"><span class="h">${a.diaTodo?'—':a.hora}</span><div><b>Folga / bloqueado</b><div class="meta">${esc(a.periodo)} · ninguém marca nesse período</div></div><span class="selo mal">Bloqueado</span><button class="btn2" style="min-height:44px" onclick="removerBloqueio('${a.id}')">Remover</button></div>`
+        :`<div class="linha anim" style="animation-delay:${k*70}ms"><span class="h">${a.hora}</span><div><b>${esc(a.cliente)}</b><div class="meta">${esc(a.servico)} · ${esc(a.prof)}</div></div><span class="selo ${a.status==='atendido'?'ok':a.status==='faltou'?'mal':''}">${{confirmado:'Confirmado',atendido:'Atendido',faltou:'Faltou',cancelado:'Cancelado'}[a.status]||a.status}</span></div>`).join('')}).join('')
    +(SEMANA.length?'':'<p class="sub">Sem horários marcados nesta semana.</p>');}
  if(aba==='Ações'){$('titulo').textContent='Ações';$('resumoTopo').textContent='Quem não foi como esperado fica marcado aqui';
-  const lista=filtro==='Marcados'?SEMANA.filter(a=>a.marcado||a.status==='faltou'):filtro==='Hoje'?ags:SEMANA;
+  const lista=(filtro==='Marcados'?SEMANA.filter(a=>a.marcado||a.status==='faltou'):filtro==='Hoje'?ags:SEMANA).filter(a=>!a.bloqueio);
   h=`<div class="filtros">${['Marcados','Hoje','Semana'].map(f=>`<button class="btn2 ${filtro===f?'sel':''}" onclick="filtro='${f}';render()">${f}</button>`).join('')}</div>`
   +(aosPoucos(lista,(a,i)=>card(a,`<div class="acoes">
    <button class="btn2 ${a.marcado?'sel':''}" onclick="patchAg('${a.id}',{marcado_acoes:${a.marcado?'false':'true'}})">${a.marcado?'Marcado':'Deixar marcado'}</button>
@@ -440,7 +474,8 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
    <label>Horários (separados por vírgula)</label><input id="ajHorarios" value="${esc(HORARIOS_REAIS.join(', '))}">
    <label>Dias abertos (1=seg … 6=sáb, 0=dom)</label><input id="ajDias" value="${esc(DIAS_REAIS.join(', '))}">
    <button class="btn" onclick="salvarAjustes()">Salvar ajustes</button>
-   <button class="btn2" style="width:100%;margin-top:10px" onclick="baixarBackup()">Baixar backup (JSON)</button></div>
+   <button class="btn2" style="width:100%;margin-top:10px" onclick="baixarBackup()">Baixar cópia dos dados</button>
+   <p class="sub">Guarda uma cópia dos clientes e agendamentos no teu celular</p></div>
    <h2>Serviços e preços</h2><div class="card anim">
    ${SERVICOS_REAIS.map(s=>`<label>${esc(s.nome)}</label><input id="preco-${s.id}" inputmode="decimal" value="${(s.preco_centavos/100).toFixed(2).replace('.',',')}"><button class="btn2" style="width:100%;margin:6px 0 12px" onclick="salvarServico('${s.id}','${esc(s.nome)}',${s.duracao_min})">Salvar preço</button>`).join('')}
    <label>Novo serviço</label><input id="novoServico" placeholder="Nome do serviço">
@@ -450,20 +485,26 @@ function render(){const r=RAMOS[tipo],dia=ags.filter(a=>a.status!=='faltou');
    <p class="sub">${PROFS_REAIS.map(p=>esc(p.nome)).join(' · ')||'Nenhum ainda'}</p>
    <label>Novo profissional</label><input id="novoProf" placeholder="Nome">
    <button class="btn" onclick="criarProf()">Adicionar profissional</button></div>
-   <h2>Marcar na mão / bloquear</h2><div class="card anim">
-   <label>Nome (ou “Bloqueio”)</label><input id="manNome" placeholder="Nome do cliente">
+   <h2>Marcar na mão</h2><div class="card anim">
+   <label>Nome do cliente</label><input id="manNome" placeholder="Nome do cliente">
    <label>WhatsApp (opcional)</label><input id="manTel" inputmode="tel" placeholder="(88) 99999-9999">
    <label>Dia e hora</label><input id="manQuando" type="datetime-local">
-   <button class="btn" onclick="marcarManual(false)">Marcar</button>
-   <button class="btn2" style="width:100%;margin-top:10px" onclick="marcarManual(true)">Bloquear esse horário</button></div>`;
+   <button class="btn" onclick="marcarManual()">Marcar</button></div>
+   <h2>Bloquear um período (folga)</h2><div class="card anim">
+   <p class="sub">Escolhe o dia e o período. Nesse tempo, nenhum cliente consegue marcar.</p>
+   <label>Dia</label><input id="bloqDia" type="date" value="${hojeISO()}">
+   <label style="display:flex;align-items:center;gap:10px"><input id="bloqDiaTodo" type="checkbox" style="width:26px;min-height:26px;margin:0" onchange="alternarDiaTodo()"> Dia todo</label>
+   <label>De</label><input id="bloqIni" type="time" value="12:00">
+   <label>Até</label><input id="bloqFim" type="time" value="15:00">
+   <button class="btn" onclick="bloquearPeriodo()">Bloquear esse período</button></div>`;
  if(aba==='Caixa'){$('titulo').textContent='Caixa';$('resumoTopo').textContent='Toca pra registrar como cada um pagou';
   const falta=previsto-recebido,pct=previsto?Math.round(recebido/previsto*100):0;
   h=`<div class="hero anim">${motivo()}<small>FALTA RECEBER</small><div class="valor">${real(falta)}</div>
   <div>Recebido ${real(recebido)} de ${real(previsto)} · ${pct}%</div>
   <div class="barra"><i style="width:${pct}%"></i></div></div>`
-  +aosPoucos([...ags].sort((a,b)=>(a.pago?1:0)-(b.pago?1:0)),(a,i)=>card(a,(a.pago||a.status==='faltou')?'':`<div class="acoes">
+  +aosPoucos(ags.filter(a=>!a.bloqueio).sort((a,b)=>(a.pago?1:0)-(b.pago?1:0)),(a,i)=>card(a,(a.pago||a.status==='faltou')?'':`<div class="acoes">
    ${[['Pix','pix'],['Cartão','cartao'],['Dinheiro','dinheiro']].map(([p,v])=>`<button class="btn2" onclick="patchAg('${a.id}',{forma_pagamento:'${v}',status:'atendido'},'Pagamento registrado')">${p}</button>`).join('')}</div>`,false,i));}
- $('conteudo').innerHTML=h;if(manterScroll)manterScroll=false;else{mostrarAte=6;window.scrollTo(0,0)}}
+ $('conteudo').innerHTML=botoesTrocar()+h;if(manterScroll)manterScroll=false;else{mostrarAte=6;window.scrollTo(0,0)}}
 (function(){const t=localStorage.getItem('marcaai_tipo');
  if(TOKEN&&t&&RAMOS[t]){tipo=t;especialidade=localStorage.getItem('marcaai_espec')||'';
    if(t==='clinica'&&especialidade&&ESPEC[especialidade]){const x=ESPEC[especialidade],r=RAMOS.clinica;r.sigla=x.sigla;r.campo=x.campo;r.feito=x.feito;r.servicos=x.servicos;r.cores[2]=x.cor;}
