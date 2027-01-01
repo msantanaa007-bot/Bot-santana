@@ -86,14 +86,6 @@ export const MODELOS = {
     { nome:"Escapamento", preco_centavos:20000, duracao_min:60, categoria:"escape" },
     { nome:"Pré-compra / vistoria", preco_centavos:15000, duracao_min:60, categoria:"vistoria" },
   ] },
-  outro: { tipo:"outro", rotulo:"Outro serviço com horário", profissional:"Profissional", profissionais:"Profissionais", cliente:"Cliente", item:"atendimento", detalhe:"serviço", servicos:[
-    { nome:"Atendimento", preco_centavos:10000, duracao_min:60, categoria:"geral" },
-    { nome:"Avaliação", preco_centavos:0, duracao_min:30, categoria:"avaliação" },
-    { nome:"Sessão", preco_centavos:12000, duracao_min:60, categoria:"sessão" },
-    { nome:"Aula / treino", preco_centavos:8000, duracao_min:60, categoria:"aula" },
-    { nome:"Consultoria", preco_centavos:20000, duracao_min:60, categoria:"consultoria" },
-    { nome:"Retorno", preco_centavos:6000, duracao_min:30, categoria:"retorno" },
-  ] },
 };
 
 // Tema real por ramo, sem AI slop e SEM EMOJI (padrão chefe): ícone desenhado em SVG
@@ -119,14 +111,10 @@ const TEMAS = {
     cores:{ fundo:"#0c0e11", superficie:"#181c21", destaque:"#e8a33d", destaque_escuro:"#7a5514", texto:"#f2f0ea", suave:"#c9c4b8", cabecalho:"#1d2126" },
     padrao:"diagonal", campos:[{chave:"veiculo",rotulo:"Carro (modelo/ano)"},{chave:"placa",rotulo:"Placa"},{chave:"km",rotulo:"Quilometragem"}],
     linguagem:{ chegou:"Carro chegou", nao_veio:"Não trouxe o carro", atendido:"Serviço pronto", dia:"carros do dia" } },
-  outro:{ forma:{raio:"12px",fonte:"system-ui,sans-serif"}, sigla:"AG", icone_svg:"<rect x='4' y='5' width='16' height='15' rx='2'/><path d='M4 10h16M8 3v4M16 3v4'/>",
-    cores:{ fundo:"#0d0f12", superficie:"#191d23", destaque:"#9db8d2", destaque_escuro:"#44586e", texto:"#f0f3f6", suave:"#c3ccd6", cabecalho:"#1a212b" },
-    padrao:"ponto", campos:[{chave:"observacao",rotulo:"Observação"}],
-    linguagem:{ chegou:"Cliente chegou", nao_veio:"Não veio", atendido:"Atendimento feito", dia:"clientes do dia" } },
 };
 for (const [tipo, tema] of Object.entries(TEMAS)) Object.assign(MODELOS[tipo], tema);
 
-export function modelo(tipo){ const t=String(tipo||"").toLowerCase(); return MODELOS[t]||MODELOS.outro; }
+export function modelo(tipo){ const t=String(tipo||"").toLowerCase(); return MODELOS[t]||MODELOS.barbearia; }
 
 // Clínica: login da dona -> escolhe especialidade -> interface/menu/campos/serviços próprios dela.
 export const ESPECIALIDADES_CLINICA = [
