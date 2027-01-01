@@ -84,7 +84,7 @@ function aplicarTema(t){if(!t)return;const c=t.cores||{},r=document.documentElem
 async function api(path,opts={}){if(DEMO)return demoApi(path,opts);
  const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json','x-dono-token':TOKEN}});
  const j=await r.json().catch(()=>({})); if(!r.ok)throw new Error(j.erro||'Erro '+r.status); return j;}
-function telaTipo(){const tipos=[['barbearia','Barbearia','Corte, barba e horário do cliente'],['salao','Salão de beleza','Cabelo, unhas e química anterior'],['estetica','Estética','Procedimento, região e cuidado'],['clinica','Clínica','Paciente, sala e convênio'],['oficina','Oficina','Carro, placa e ordem de serviço'],['outro','Outro serviço','Qualquer atendimento com horário']];
+function telaTipo(){const tipos=[['barbearia','Barbearia','Corte, barba e horário do cliente'],['salao','Salão de beleza','Cabelo, unhas e química anterior'],['estetica','Estética','Procedimento, região e cuidado'],['clinica','Clínica','Paciente, sala e convênio'],['oficina','Oficina','Carro, placa e ordem de serviço']];
  $('titulo').textContent='Olá! Qual é o seu tipo de serviço?';$('resumoTopo').textContent='Escolhe um para montar a agenda do teu jeito.';
  $('conteudo').innerHTML=tipos.map((t,i)=>`<button class="tipo" style="animation-delay:${i*70}ms" onclick="escolherTipo('${t[0]}')"><b>${t[1]}</b><span>${t[2]}</span></button>`).join('');}
 function escolherTipo(t){tipoDemo=t;demoAgs=null;aplicarTema(TEMAS_DEMO[t]);telaLogin()}
@@ -153,25 +153,23 @@ function render(){const dia=ativos(HOJE.agendamentos),previsto=dia.reduce((s,a)=
      `<button class="btn2" onclick="mudar('${a.id}',{forma_pagamento:'${v}',status:'atendido'},this,{texto:'Pagamento registrado',patch:{forma_pagamento:null,status:'confirmado'}})">${n}</button>`).join('')}</div>`)).join('');}
  $('conteudo').innerHTML=h; if(primeira){$('conteudo').scrollTop=0;primeira=false}}
 // Demonstração clicável: mesmo desenho do app real, dados próprios de cada ramo.
-const NOMES_DEMO={barbearia:'Marca Aí',salao:'Marca Aí',estetica:'Marca Aí',clinica:'Marca Aí',oficina:'Marca Aí',outro:'Marca Aí'};
+const NOMES_DEMO={barbearia:'Marca Aí',salao:'Marca Aí',estetica:'Marca Aí',clinica:'Marca Aí',oficina:'Marca Aí'};
 const TEMAS_DEMO={
  barbearia:{tipo:'barbearia',sigla:'BB',padrao:'listra',forma:{raio:'6px',fonte:'Georgia,serif'},cores:{fundo:'#0b0d12',superficie:'#171a21',destaque:'#d9a441',destaque_escuro:'#7a5514',texto:'#f5f1e8',suave:'#cfc7b8',cabecalho:'#2a1c0d'},campos:[{chave:'estilo',rotulo:'Estilo'}],linguagem:{atendido:'Corte feito',nao_veio:'Não veio',dia:'clientes do dia'}},
  salao:{tipo:'salao',sigla:'SL',padrao:'arco',forma:{raio:'18px',fonte:'Georgia,serif'},cores:{fundo:'#faf6f1',superficie:'#ffffff',destaque:'#8a4b63',destaque_escuro:'#5f3043',texto:'#2b1a22',suave:'#6f5a63',cabecalho:'#f3e7ec'},campos:[{chave:'quimica_anterior',rotulo:'Química anterior'}],linguagem:{atendido:'Atendimento feito',nao_veio:'Não veio',dia:'clientes do dia'}},
  estetica:{tipo:'estetica',sigla:'ES',padrao:'ponto',forma:{raio:'20px',fonte:'system-ui,sans-serif'},cores:{fundo:'#f7f1e7',superficie:'#fffdf8',destaque:'#a85f38',destaque_escuro:'#75401f',texto:'#2e2118',suave:'#756557',cabecalho:'#efe3d2'},campos:[{chave:'regiao',rotulo:'Região'}],linguagem:{atendido:'Procedimento feito',nao_veio:'Não veio',dia:'clientes do dia'}},
  clinica:{tipo:'clinica',sigla:'CL',padrao:'grade',forma:{raio:'8px',fonte:'system-ui,sans-serif'},cores:{fundo:'#f4f8f7',superficie:'#ffffff',destaque:'#177e70',destaque_escuro:'#0d574d',texto:'#17312e',suave:'#5d7470',cabecalho:'#e2efec'},campos:[{chave:'convenio',rotulo:'Convênio'},{chave:'sala',rotulo:'Sala'}],linguagem:{atendido:'Consulta feita',nao_veio:'Paciente faltou',dia:'pacientes do dia'}},
- oficina:{tipo:'oficina',sigla:'OF',padrao:'diagonal',forma:{raio:'4px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0c0e11',superficie:'#181c21',destaque:'#e8a33d',destaque_escuro:'#7a5514',texto:'#f2f0ea',suave:'#c9c4b8',cabecalho:'#1d2126'},campos:[{chave:'veiculo',rotulo:'Carro'},{chave:'placa',rotulo:'Placa'}],linguagem:{atendido:'Serviço pronto',nao_veio:'Não trouxe o carro',dia:'carros do dia'}},
- outro:{tipo:'outro',sigla:'AG',padrao:'ponto',forma:{raio:'12px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0d0f12',superficie:'#191d23',destaque:'#9db8d2',destaque_escuro:'#44586e',texto:'#f0f3f6',suave:'#c3ccd6',cabecalho:'#1a212b'},campos:[{chave:'observacao',rotulo:'Observação'}],linguagem:{atendido:'Atendimento feito',nao_veio:'Não veio',dia:'clientes do dia'}}};
+ oficina:{tipo:'oficina',sigla:'OF',padrao:'diagonal',forma:{raio:'4px',fonte:'system-ui,sans-serif'},cores:{fundo:'#0c0e11',superficie:'#181c21',destaque:'#e8a33d',destaque_escuro:'#7a5514',texto:'#f2f0ea',suave:'#c9c4b8',cabecalho:'#1d2126'},campos:[{chave:'veiculo',rotulo:'Carro'},{chave:'placa',rotulo:'Placa'}],linguagem:{atendido:'Serviço pronto',nao_veio:'Não trouxe o carro',dia:'carros do dia'}},};
 const DADOS_DEMO={
  barbearia:[],
  salao:[],
  estetica:[],
  clinica:[],
- oficina:[],
- outro:[['Atendimento','Cliente Um','Profissional',10000,{}],['Sessão','Cliente Dois','Profissional',12000,{}],['Retorno','Cliente Três','Profissional',6000,{}]]};
+ oficina:[],};
 let demoAgs=null;
 function demoDados(){const base=hojeISO(),seg=new Date();seg.setDate(seg.getDate()-((seg.getDay()+6)%7));
  const dia=i=>new Date(seg.getTime()+i*864e5).toLocaleDateString('en-CA',{timeZone:'America/Fortaleza'});
- const lista=DADOS_DEMO[tipoDemo]||DADOS_DEMO.outro,horas=['09:00','10:30','14:00'];
+ const lista=DADOS_DEMO[tipoDemo]||DADOS_DEMO.barbearia,horas=['09:00','10:30','14:00'];
  demoAgs=lista.map((x,i)=>({id:'d'+i,inicio:new Date(`${base}T${horas[i]}:00-03:00`).toISOString(),status:'confirmado',
   servico:x[0],cliente:x[1],profissional:x[2],preco_centavos:x[3],forma_pagamento:null,marcado_acoes:false,...x[4]}));
  demoAgs.push({...demoAgs[0],id:'d9',inicio:new Date(`${dia(2)}T11:00:00-03:00`).toISOString()});return demoAgs}
